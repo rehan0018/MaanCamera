@@ -1,14 +1,17 @@
 """Schemas for Search, Filtering, Comparison, and Ranking."""
 
 import uuid
+from datetime import date
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 
 class SearchFilterParams(BaseModel):
+    q: str | None = None
     category_slug: str | None = None
     city: str | None = None
+    shoot_date: date | None = None
     budget_min_paise: int | None = None
     budget_max_paise: int | None = None
     style: str | None = None

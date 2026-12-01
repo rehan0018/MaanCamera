@@ -13,7 +13,7 @@ import {
   RefreshCw,
   ExternalLink,
 } from "lucide-react";
-import { api } from "@/lib/api";
+import { AdminReportItem, AdminVerificationItem, ReviewItem, api, getErrorMessage } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
 
@@ -22,9 +22,9 @@ export default function AdminDashboard() {
   const { notify } = useToast();
 
   const [loading, setLoading] = useState(true);
-  const [verifications, setVerifications] = useState<any[]>([]);
-  const [reviews, setReviews] = useState<any[]>([]);
-  const [reports, setReports] = useState<any[]>([]);
+  const [verifications, setVerifications] = useState<AdminVerificationItem[]>([]);
+  const [reviews, setReviews] = useState<ReviewItem[]>([]);
+  const [reports, setReports] = useState<AdminReportItem[]>([]);
   const [reviewFilter, setReviewFilter] = useState("pending");
   const [reconciling, setReconciling] = useState(false);
 
@@ -40,8 +40,8 @@ export default function AdminDashboard() {
       setVerifications(Array.isArray(verRes.data) ? verRes.data : []);
       setReviews(Array.isArray(revRes.data) ? revRes.data : []);
       setReports(Array.isArray(repRes.data) ? repRes.data : []);
-    } catch (err: any) {
-      notify(err?.message || "Failed to load admin queues.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Failed to load admin queues."), "error");
     } finally {
       setLoading(false);
     }
@@ -63,8 +63,8 @@ export default function AdminDashboard() {
       });
       notify(`Verification marked '${decision}'.`, "success");
       await loadQueues();
-    } catch (err: any) {
-      notify(err?.message || "Failed to decide verification.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Failed to decide verification."), "error");
     }
   };
 
@@ -76,8 +76,8 @@ export default function AdminDashboard() {
       await api.moderateReview(id, { decision, notes: `Admin moderation: ${decision}` });
       notify(`Review status updated to '${decision}'.`, "success");
       await loadQueues();
-    } catch (err: any) {
-      notify(err?.message || "Failed to moderate review.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Failed to moderate review."), "error");
     }
   };
 
@@ -86,8 +86,8 @@ export default function AdminDashboard() {
       await api.resolveReport(id, { action, notes: `Moderator action: ${action}` });
       notify(`Report resolved (${action}).`, "success");
       await loadQueues();
-    } catch (err: any) {
-      notify(err?.message || "Failed to resolve content report.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Failed to resolve content report."), "error");
     }
   };
 
@@ -99,8 +99,8 @@ export default function AdminDashboard() {
         `Reconciled ${res.data.checked} pending orders (${res.data.reconciled_captured} captured).`,
         "success"
       );
-    } catch (err: any) {
-      notify(err?.message || "Payment reconciliation failed.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Payment reconciliation failed."), "error");
     } finally {
       setReconciling(false);
     }
@@ -121,7 +121,7 @@ export default function AdminDashboard() {
         <p className="text-xs text-gray-400">
           Only platform admins can inspect private KYC submissions, moderate reviews, and resolve disputes.
         </p>
-        <Link href="/login?next=/admin/dashboard" className="inline-block px-5 py-2.5 rounded-xl bg-[#FF5E1E] text-white text-xs font-semibold">
+        <Link href="/login?next=/admin/dashboard" className="inline-block px-5 py-2.5 rounded-xl bg-[#C73D07] text-white text-xs font-semibold">
           Sign In as Admin
         </Link>
       </div>
@@ -210,6 +210,7 @@ export default function AdminDashboard() {
             <span>Booking Review Moderation ({reviews.length})</span>
           </div>
           <select
+            aria-label="Filter booking reviews by moderation status"
             value={reviewFilter}
             onChange={(e) => setReviewFilter(e.target.value)}
             className="bg-[#1b1c23] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white"

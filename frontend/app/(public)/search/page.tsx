@@ -17,14 +17,15 @@ import {
   AlertCircle,
   RefreshCw,
 } from "lucide-react";
-import { ApiClientError, api } from "@/lib/api";
+import {
+  AiRecommendationItem,
+  ApiClientError,
+  CategoryItem,
+  SearchCandidate,
+  api,
+  getErrorMessage,
+} from "@/lib/api";
 import { useToast } from "@/components/ToastProvider";
-
-interface CategoryOption {
-  id: string;
-  name: string;
-  slug: string;
-}
 
 interface ProCard {
   id: string;
@@ -48,12 +49,14 @@ function SearchContent() {
   const searchParams = useSearchParams();
   const { notify } = useToast();
 
+  const [keyword, setKeyword] = useState(searchParams.get("q") || "");
   const [city, setCity] = useState(searchParams.get("city") || "All");
   const [category, setCategory] = useState(searchParams.get("category") || "all");
+  const [shootDate, setShootDate] = useState(searchParams.get("shoot_date") || "");
   const [verifiedOnly, setVerifiedOnly] = useState(searchParams.get("verified_only") === "true");
   const [aiMode, setAiMode] = useState(searchParams.get("ai") === "true");
   const [aiQuery, setAiQuery] = useState(searchParams.get("query") || "");
-  const [categories, setCategories] = useState<CategoryOption[]>([]);
+  const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [shortlist, setShortlist] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -74,20 +77,24 @@ function SearchContent() {
     setAiAuthRequired(false);
     try {
       const params: {
+        q?: string;
         category_slug?: string;
         city?: string;
+        shoot_date?: string;
         verified_only?: boolean;
         limit?: number;
       } = { limit: 20 };
+      if (keyword.trim()) params.q = keyword.trim();
       if (city !== "All") params.city = city;
       if (category !== "all") params.category_slug = category;
+      if (shootDate) params.shoot_date = shootDate;
       if (verifiedOnly) params.verified_only = true;
 
       const res = await api.searchProfessionals(params);
       const rows = Array.isArray(res.data?.results) ? res.data.results : [];
       setTotalResults(Number(res.data?.total_results ?? rows.length));
       setProfessionals(
-        rows.map((p: any) => ({
+        rows.map((p: SearchCandidate) => ({
           id: p.id,
           name: p.display_name,
           slug: p.slug,
@@ -101,18 +108,18 @@ function SearchContent() {
           experience: Number(p.years_experience || 0),
           styles: [p.verification_status === "verified" ? "Verified" : "Onboarded"],
           image: p.cover_image || p.profile_image || null,
-          match_score: p.match_score,
-          match_explanation: p.match_explanation,
+          match_score: p.match_score ?? undefined,
+          match_explanation: p.match_explanation ?? undefined,
         }))
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
       setProfessionals([]);
       setTotalResults(0);
-      setError(err?.message || "Failed to load professionals from API.");
+      setError(getErrorMessage(err, "Failed to load professionals from API."));
     } finally {
       setLoading(false);
     }
-  }, [city, category, verifiedOnly]);
+  }, [keyword, city, category, shootDate, verifiedOnly]);
 
   const runAiSearch = useCallback(async (queryText: string) => {
     if (!queryText.trim()) {
@@ -129,7 +136,7 @@ function SearchContent() {
       const recs = Array.isArray(res.data?.recommendations) ? res.data.recommendations : [];
       setTotalResults(recs.length);
       setProfessionals(
-        recs.map((r: any) => ({
+        recs.map((r: AiRecommendationItem) => ({
           id: r.professional_id,
           name: r.display_name,
           slug: r.slug,
@@ -147,13 +154,13 @@ function SearchContent() {
           match_explanation: r.match_explanation,
         }))
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
       setProfessionals([]);
       setTotalResults(0);
       if (err instanceof ApiClientError && err.status === 401) {
         setAiAuthRequired(true);
       } else {
-        setError(err?.message || "AI Search request failed.");
+        setError(getErrorMessage(err, "AI Search request failed."));
       }
     } finally {
       setLoading(false);
@@ -198,7 +205,7 @@ function SearchContent() {
           onClick={() => setAiMode((prev) => !prev)}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold border transition-all ${
             aiMode
-              ? "bg-[#FF5E1E] border-[#FF5E1E] text-white shadow-lg shadow-[#FF5E1E]/25"
+              ? "bg-[#C73D07] border-[#FF5E1E] text-white shadow-lg shadow-[#FF5E1E]/25"
               : "bg-white/5 border-white/15 text-gray-300 hover:text-white"
           }`}
         >
@@ -226,7 +233,7 @@ function SearchContent() {
               type="button"
               onClick={() => runAiSearch(aiQuery)}
               disabled={loading || !aiQuery.trim()}
-              className="px-5 py-2.5 rounded-xl bg-[#FF5E1E] disabled:opacity-50 text-white text-xs font-semibold hover:bg-[#E04E15] transition-colors flex items-center justify-center gap-1.5"
+              className="px-5 py-2.5 rounded-xl bg-[#C73D07] disabled:opacity-50 text-white text-xs font-semibold hover:bg-[#B83606] transition-colors flex items-center justify-center gap-1.5"
             >
               {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
               <span>{loading ? "Analyzing..." : "Analyze & Rank"}</span>
@@ -238,7 +245,7 @@ function SearchContent() {
               <div className="flex gap-2">
                 <Link
                   href="/login?next=/search?ai=true"
-                  className="px-3.5 py-1.5 rounded-lg bg-[#FF5E1E] text-white font-semibold"
+                  className="px-3.5 py-1.5 rounded-lg bg-[#C73D07] text-white font-semibold"
                 >
                   Sign In
                 </Link>
@@ -261,6 +268,21 @@ function SearchContent() {
           <div className="flex items-center gap-2 text-xs font-bold text-white uppercase tracking-wider pb-3 border-b border-white/10">
             <Filter className="w-4 h-4 text-[#FF5E1E]" />
             <span>Search Filters</span>
+          </div>
+
+          <div className="space-y-2">
+            <label htmlFor="search-keyword" className="text-xs font-semibold text-gray-300">Keyword / Style</label>
+            <input
+              id="search-keyword"
+              type="text"
+              placeholder="e.g. Candid, Drone, Aura..."
+              value={keyword}
+              onChange={(e) => {
+                setAiMode(false);
+                setKeyword(e.target.value);
+              }}
+              className="w-full bg-[#1b1c23] border border-white/10 rounded-lg px-3 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-[#FF5E1E]"
+            />
           </div>
 
           <div className="space-y-2">
@@ -301,6 +323,20 @@ function SearchContent() {
                 </option>
               ))}
             </select>
+          </div>
+
+          <div className="space-y-2">
+            <label htmlFor="search-shoot-date" className="text-xs font-semibold text-gray-300">Shoot Date Availability</label>
+            <input
+              id="search-shoot-date"
+              type="date"
+              value={shootDate}
+              onChange={(e) => {
+                setAiMode(false);
+                setShootDate(e.target.value);
+              }}
+              className="w-full bg-[#1b1c23] border border-white/10 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-[#FF5E1E]"
+            />
           </div>
 
           <div className="pt-2">
@@ -356,7 +392,7 @@ function SearchContent() {
             </div>
           ) : professionals.length === 0 ? (
             <div className="p-10 rounded-2xl bg-[#14151b] border border-white/10 text-center space-y-3">
-              <Camera className="w-8 h-8 text-gray-500 mx-auto" />
+              <Camera className="w-8 h-8 text-gray-400 mx-auto" />
               <h2 className="text-base font-bold text-white">No matching professionals found</h2>
               <p className="text-xs text-gray-400 max-w-md mx-auto">
                 Try clearing city or category filters to explore all onboarded studios across MaanCamera.
@@ -364,8 +400,10 @@ function SearchContent() {
               <button
                 type="button"
                 onClick={() => {
+                  setKeyword("");
                   setCity("All");
                   setCategory("all");
+                  setShootDate("");
                   setVerifiedOnly(false);
                   setAiMode(false);
                 }}
@@ -411,13 +449,13 @@ function SearchContent() {
                           <div className="flex items-center gap-1 text-xs font-semibold text-white bg-white/5 px-2.5 py-1 rounded-lg shrink-0">
                             <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
                             <span>{pro.rating.toFixed(1)}</span>
-                            <span className="text-gray-500">({pro.reviews})</span>
+                            <span className="text-gray-400">({pro.reviews})</span>
                           </div>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-4 text-xs text-gray-400 mt-2">
                           <span className="flex items-center gap-1">
-                            <MapPin className="w-3.5 h-3.5 text-gray-500" />
+                            <MapPin className="w-3.5 h-3.5 text-gray-400" />
                             {pro.city}{pro.state ? `, ${pro.state}` : ""}
                           </span>
                           <span>•</span>
@@ -461,7 +499,7 @@ function SearchContent() {
                           </Link>
                           <Link
                             href={`/professionals/${encodeURIComponent(pro.slug)}`}
-                            className="px-4 py-2 rounded-lg bg-[#FF5E1E] hover:bg-[#E04E15] text-white text-xs font-semibold shadow-md transition-colors"
+                            className="px-4 py-2 rounded-lg bg-[#C73D07] hover:bg-[#B83606] text-white text-xs font-semibold shadow-md transition-colors"
                           >
                             View Portfolio
                           </Link>
@@ -494,7 +532,7 @@ function SearchContent() {
             {shortlist.length >= 2 ? (
               <Link
                 href={`/compare?ids=${encodeURIComponent(shortlist.join(","))}`}
-                className="px-4 py-2 rounded-xl bg-[#FF5E1E] hover:bg-[#E04E15] text-white text-xs font-semibold shadow-lg transition-colors flex items-center gap-1.5"
+                className="px-4 py-2 rounded-xl bg-[#C73D07] hover:bg-[#B83606] text-white text-xs font-semibold shadow-lg transition-colors flex items-center gap-1.5"
               >
                 <span>Compare Profiles</span>
                 <ArrowRight className="w-3.5 h-3.5" />

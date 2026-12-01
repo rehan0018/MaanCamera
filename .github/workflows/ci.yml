@@ -5,6 +5,19 @@ on:
     branches: [main, develop]
   pull_request:
     branches: [main, develop]
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      deploy_target:
+        description: "Target deployment environment (none builds & verifies only)"
+        required: false
+        default: "none"
+        type: choice
+        options:
+          - none
+          - staging
+          - production
 
 jobs:
   backend-lint-and-test:
@@ -88,9 +101,9 @@ jobs:
           uv run alembic check
           uv run python -m app.db.seed
 
-      - name: Run Pytest Suite Against PostgreSQL & Valkey
+      - name: Run Pytest Suite Against PostgreSQL & Valkey (Verify Zero Skips)
         working-directory: backend
-        run: uv run pytest -q
+        run: uv run pytest -rs && uv run pytest -q tests/test_rls_postgres.py
 
   frontend-build:
     name: Frontend Typecheck & Production Build
@@ -126,6 +139,8 @@ jobs:
 
       - name: Production Build
         working-directory: frontend
+        env:
+          NEXT_PUBLIC_ENABLE_MOCK_PAYMENTS: "false"
         run: pnpm run build
 
   playwright-e2e:
@@ -175,6 +190,7 @@ jobs:
       BACKEND_URL: http://localhost:8000
       NEXT_PUBLIC_BACKEND_URL: http://localhost:8000/api/v1
       NEXT_PUBLIC_S3_URL: http://localhost:8333
+      NEXT_PUBLIC_ENABLE_MOCK_PAYMENTS: "true"
       PAYMENT_PROVIDER: mock
 
     steps:
@@ -326,3 +342,61 @@ jobs:
               DUMP_PATH=$(ls -1 /tmp/mc_backups/*.dump | head -n 1)
               bash infra/scripts/restore_verify.sh "$DUMP_PATH"
             '
+
+  docker-build-and-publish:
+    name: Build Docker Images & Deploy Pipeline
+    runs-on: ubuntu-latest
+    needs: [backend-lint-and-test, frontend-build, playwright-e2e, prod-ops-and-backup-check]
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR (when enabled on main push)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ENABLE_GHCR_PUBLISH == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build Production Backend & Frontend Container Images
+        run: |
+          docker build -t ghcr.io/${{ github.repository_owner }}/maancamera-backend:${{ github.sha }} backend
+          docker build \
+            --build-arg NEXT_PUBLIC_BACKEND_URL=https://api.example.com/api/v1 \
+            --build-arg NEXT_PUBLIC_S3_URL=https://media.example.com \
+            -t ghcr.io/${{ github.repository_owner }}/maancamera-frontend:${{ github.sha }} \
+            frontend
+
+      - name: Push Images to GHCR (when enabled on main)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ENABLE_GHCR_PUBLISH == 'true'
+        run: |
+          docker push ghcr.io/${{ github.repository_owner }}/maancamera-backend:${{ github.sha }}
+          docker push ghcr.io/${{ github.repository_owner }}/maancamera-frontend:${{ github.sha }}
+
+      - name: Deploy & Verify /ready Smoke Probe (workflow_dispatch with host secrets)
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy_target != 'none' && vars.DEPLOY_ENABLED == 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/maancamera' }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new "${DEPLOY_USER}@${DEPLOY_HOST}" "
+            cd '${DEPLOY_PATH}' &&
+            docker compose -f docker-compose.prod.yml pull &&
+            docker compose -f docker-compose.prod.yml run --rm migrate &&
+            docker compose -f docker-compose.prod.yml up -d &&
+            curl -fsS http://127.0.0.1/ready
+          "

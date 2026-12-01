@@ -5,17 +5,20 @@ import hashlib
 import hmac
 import json
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.integrations.notifications.mailer import get_test_outbox
-from app.modules.payments.models import Payment
+from app.modules.bookings.models import Booking
+from app.modules.payments.models import Payment, PaymentEvent
+from app.workers.celery_app import celery_app
 from tests.conftest import csrf_headers
 
 
@@ -573,9 +576,70 @@ async def test_payments_concurrency_razorpay_webhooks_and_reconciliation(
 
 
 @pytest.mark.asyncio
-async def test_metrics_endpoint_exposes_prometheus_counters(client: AsyncClient):
-    await client.get("/health")
+async def test_metrics_endpoint_exposes_prometheus_histograms_and_sentry_hook(client: AsyncClient):
+    await client.get("http://testserver/health")
     res = await client.get("http://testserver/metrics")
     assert res.status_code == 200
     assert "maancamera_up 1" in res.text
-    assert "maancamera_http_requests_total" in res.text
+    assert 'maancamera_http_requests_total{method="GET",path="/health",status="200"}' in res.text
+    assert 'maancamera_http_request_duration_seconds_bucket{le="0.5"}' in res.text
+    assert "maancamera_http_request_duration_seconds_count" in res.text
+
+
+@pytest.mark.asyncio
+async def test_headerless_webhook_payload_hash_fallback_and_celery_beat_and_search_availability(
+    client: AsyncClient, db_session: AsyncSession, seed_users
+):
+    # 1. Celery beat schedules reconcile and quotation expiry tasks
+    beat = celery_app.conf.beat_schedule
+    assert "reconcile-stale-payments-15m" in beat
+    assert "expire-stale-quotations-hourly" in beat
+
+    # 2. Headerless + id-less webhook derives deterministic hash_{payload_hash} event idempotency key
+    orig_wh = settings.RAZORPAY_WEBHOOK_SECRET
+    settings.RAZORPAY_WEBHOOK_SECRET = "rzp_hash_fallback_secret"
+    try:
+        payload = json.dumps({"event": "order.paid", "payload": {"payment": {"entity": {"order_id": "missing_ord"}}}})
+        sig = hmac.new(settings.RAZORPAY_WEBHOOK_SECRET.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        r1 = await client.post("/payments/webhooks/razorpay", content=payload, headers={"X-Razorpay-Signature": sig})
+        r2 = await client.post("/payments/webhooks/razorpay", content=payload, headers={"X-Razorpay-Signature": sig})
+        assert r1.status_code == 200 and r2.status_code == 200
+        expected_hash_id = f"hash_{hashlib.sha256(payload.encode('utf-8')).hexdigest()}"
+        events = list((await db_session.execute(select(PaymentEvent).where(PaymentEvent.provider_event_id == expected_hash_id))).scalars().all())
+        assert len(events) == 1
+    finally:
+        settings.RAZORPAY_WEBHOOK_SECRET = orig_wh
+
+    # 3. Search q keyword + shoot_date availability excludes busy confirmed bookings
+    prof = seed_users["professional_profile"]
+    cust = seed_users["customer"]
+    busy_date = date(2027, 1, 15)
+    open_date = date(2027, 1, 16)
+    db_session.add(
+        Booking(
+            customer_id=cust.id,
+            professional_id=prof.id,
+            shoot_date=busy_date,
+            location="Pune",
+            agreed_amount_minor=500000,
+            booking_status="confirmed",
+        )
+    )
+    await db_session.commit()
+
+    q_res = await client.get(f"/search/professionals?q={prof.display_name.split()[0]}&shoot_date={open_date.isoformat()}")
+    assert q_res.status_code == 200
+    assert any(r["id"] == str(prof.id) for r in q_res.json()["data"]["results"])
+
+    busy_res = await client.get(f"/search/professionals?q={prof.display_name.split()[0]}&shoot_date={busy_date.isoformat()}")
+    assert busy_res.status_code == 200
+    assert all(r["id"] != str(prof.id) for r in busy_res.json()["data"]["results"])
+
+    # 4. S-3 guard rejects http://testserver origin when ENVIRONMENT != test
+    with patch.object(settings, "ENVIRONMENT", "production"):
+        blocked = await client.post(
+            "/auth/logout",
+            headers={"Origin": "http://testserver"},
+        )
+        assert blocked.status_code == 403
+        assert blocked.json()["error"]["code"] == "CSRF_ORIGIN_MISMATCH"

@@ -34,7 +34,7 @@ paths:
       tags:
       - System
       summary: Prometheus Metrics
-      description: Prometheus text-format metrics for internal monitoring (blocked
+      description: Prometheus text-format counters and latency histograms (blocked
         externally by Caddy).
       operationId: prometheus_metrics_metrics_get
       responses:
@@ -905,11 +905,23 @@ paths:
       summary: Search Professionals
       operationId: search_professionals_api_v1_search_professionals_get
       parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: Keyword search across studio name, headline, bio, and projects
+          title: Q
+        description: Keyword search across studio name, headline, bio, and projects
       - name: category_slug
         in: query
         required: false
         schema:
-          type: string
+          anyOf:
+          - type: string
+          - type: 'null'
           description: Category filter (e.g. wedding-photography)
           title: Category Slug
         description: Category filter (e.g. wedding-photography)
@@ -917,10 +929,23 @@ paths:
         in: query
         required: false
         schema:
-          type: string
+          anyOf:
+          - type: string
+          - type: 'null'
           description: City name (e.g. Pune, Mumbai)
           title: City
         description: City name (e.g. Pune, Mumbai)
+      - name: shoot_date
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          description: Exclude professionals already booked on this date
+          title: Shoot Date
+        description: Exclude professionals already booked on this date
       - name: verified_only
         in: query
         required: false

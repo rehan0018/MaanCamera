@@ -47,7 +47,7 @@ export interface paths {
         };
         /**
          * Prometheus Metrics
-         * @description Prometheus text-format metrics for internal monitoring (blocked externally by Caddy).
+         * @description Prometheus text-format counters and latency histograms (blocked externally by Caddy).
          */
         get: operations["prometheus_metrics_metrics_get"];
         put?: never;
@@ -2992,10 +2992,14 @@ export interface operations {
     search_professionals_api_v1_search_professionals_get: {
         parameters: {
             query?: {
+                /** @description Keyword search across studio name, headline, bio, and projects */
+                q?: string | null;
                 /** @description Category filter (e.g. wedding-photography) */
-                category_slug?: string;
+                category_slug?: string | null;
                 /** @description City name (e.g. Pune, Mumbai) */
-                city?: string;
+                city?: string | null;
+                /** @description Exclude professionals already booked on this date */
+                shoot_date?: string | null;
                 /** @description Filter only verified profiles */
                 verified_only?: boolean;
                 page?: number;

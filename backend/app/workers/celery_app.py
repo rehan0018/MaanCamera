@@ -5,6 +5,7 @@ import contextlib
 import io
 import logging
 import uuid
+from datetime import UTC, datetime
 
 from celery import Celery
 from PIL import Image, ImageOps
@@ -12,6 +13,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.database import apply_rls_context
 from app.integrations.storage.s3 import storage_service
 from app.modules.portfolios.models import MediaAsset
 
@@ -49,6 +51,16 @@ celery_app.conf.update(
     },
     result_backend_transport_options={
         "retry_policy": {"max_retries": 0},
+    },
+    beat_schedule={
+        "reconcile-stale-payments-15m": {
+            "task": "tasks.reconcile_stale_payments",
+            "schedule": 900.0,
+        },
+        "expire-stale-quotations-hourly": {
+            "task": "tasks.expire_stale_quotations",
+            "schedule": 3600.0,
+        },
     },
 )
 
@@ -216,5 +228,29 @@ def reconcile_stale_payments(older_than_minutes: int = 15, limit: int = 50) -> d
             )
             await session.commit()
             return summary
+
+    return asyncio.run(_run())
+
+
+@celery_app.task(name="tasks.expire_stale_quotations")
+def expire_stale_quotations(limit: int = 200) -> dict[str, int]:
+    """Scheduled task expiring open quotations whose valid_until timestamp has passed."""
+    from app.core.database import AsyncSessionLocal
+    from app.modules.quotations.models import Quotation
+
+    async def _run() -> dict[str, int]:
+        async with AsyncSessionLocal() as session:
+            await apply_rls_context(session, role="system")
+            now = datetime.now(UTC)
+            stmt = (
+                select(Quotation)
+                .where(Quotation.status == "sent", Quotation.valid_until < now)
+                .limit(limit)
+            )
+            stale = list((await session.execute(stmt)).scalars().all())
+            for q in stale:
+                q.status = "expired"
+            await session.commit()
+            return {"expired_count": len(stale)}
 
     return asyncio.run(_run())

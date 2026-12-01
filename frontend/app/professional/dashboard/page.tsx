@@ -17,7 +17,21 @@ import {
   FileCheck,
   CheckCircle2,
 } from "lucide-react";
-import { api, computeFileSha256, uploadFileToPresignedUrl } from "@/lib/api";
+import {
+  BookingItem,
+  CategoryItem,
+  EnquiryItem,
+  MediaAssetItem,
+  PortfolioItem,
+  ProfessionalDetail,
+  ProjectItem,
+  QuotationItem,
+  VerificationRequestItem,
+  api,
+  computeFileSha256,
+  getErrorMessage,
+  uploadFileToPresignedUrl,
+} from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
 
@@ -29,14 +43,14 @@ export default function ProfessionalDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [profile, setProfile] = useState<any>(null);
-  const [categories, setCategories] = useState<any[]>([]);
-  const [enquiries, setEnquiries] = useState<any[]>([]);
-  const [quotations, setQuotations] = useState<any[]>([]);
-  const [bookings, setBookings] = useState<any[]>([]);
-  const [portfolios, setPortfolios] = useState<any[]>([]);
-  const [projects, setProjects] = useState<any[]>([]);
-  const [verifications, setVerifications] = useState<any[]>([]);
+  const [profile, setProfile] = useState<ProfessionalDetail | null>(null);
+  const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [enquiries, setEnquiries] = useState<EnquiryItem[]>([]);
+  const [quotations, setQuotations] = useState<QuotationItem[]>([]);
+  const [bookings, setBookings] = useState<BookingItem[]>([]);
+  const [portfolios, setPortfolios] = useState<PortfolioItem[]>([]);
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
+  const [verifications, setVerifications] = useState<VerificationRequestItem[]>([]);
 
   // Profile onboarding forms
   const [studioName, setStudioName] = useState("");
@@ -49,10 +63,19 @@ export default function ProfessionalDashboard() {
   const [svcPriceInr, setSvcPriceInr] = useState("45000");
 
   // Quotation builder modal
-  const [quoteTarget, setQuoteTarget] = useState<any | null>(null);
+  const [quoteTarget, setQuoteTarget] = useState<EnquiryItem | null>(null);
   const [quoteTotalInr, setQuoteTotalInr] = useState("50000");
   const [quoteAdvanceInr, setQuoteAdvanceInr] = useState("15000");
   const [quoteScope, setQuoteScope] = useState("");
+
+  useEffect(() => {
+    if (!quoteTarget) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setQuoteTarget(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [quoteTarget]);
 
   // New Draft Project & Media form
   const [newProjTitle, setNewProjTitle] = useState("");
@@ -98,15 +121,15 @@ export default function ProfessionalDashboard() {
       setVerifications(Array.isArray(verRes.data) ? verRes.data : []);
 
       const projBatches = await Promise.all(
-        pts.map((pt: any) => api.getPortfolioProjects(pt.id).catch(() => ({ data: [] })))
+        pts.map((pt) => api.getPortfolioProjects(pt.id).catch(() => ({ data: [] as ProjectItem[] })))
       );
       const flatProjs = projBatches.flatMap((b) => (Array.isArray(b.data) ? b.data : []));
       setProjects(flatProjs);
       if (flatProjs[0]?.id && !uploadProjectId) {
         setUploadProjectId(flatProjs[0].id);
       }
-    } catch (err: any) {
-      setError(err?.message || "Unable to load studio workspace.");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Unable to load studio workspace."));
     } finally {
       setLoading(false);
     }
@@ -134,8 +157,8 @@ export default function ProfessionalDashboard() {
       });
       notify("Studio profile created cleanly as private draft. Add your first service to publish.", "success");
       await loadAll();
-    } catch (err: any) {
-      notify(err?.message || "Profile creation failed.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Profile creation failed."), "error");
     }
   };
 
@@ -149,8 +172,8 @@ export default function ProfessionalDashboard() {
       });
       notify("Service saved! Onboarding completed and studio is now discoverable.", "success");
       await loadAll();
-    } catch (err: any) {
-      notify(err?.message || "Failed to add service.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Failed to add service."), "error");
     }
   };
 
@@ -168,8 +191,8 @@ export default function ProfessionalDashboard() {
       setQuoteTarget(null);
       setQuoteScope("");
       await loadAll();
-    } catch (err: any) {
-      notify(err?.message || "Failed to send quotation.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Failed to send quotation."), "error");
     }
   };
 
@@ -178,8 +201,8 @@ export default function ProfessionalDashboard() {
       await api.updateBookingStatus(bookingId, { booking_status: "in_progress" });
       notify("Booking transitioned to In Progress.", "success");
       await loadAll();
-    } catch (err: any) {
-      notify(err?.message || "Unable to update booking status.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Unable to update booking status."), "error");
     }
   };
 
@@ -199,8 +222,8 @@ export default function ProfessionalDashboard() {
       setNewProjTitle("");
       setUploadProjectId(res.data.id);
       await loadAll();
-    } catch (err: any) {
-      notify(err?.message || "Failed to create project.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Failed to create project."), "error");
     }
   };
 
@@ -231,21 +254,21 @@ export default function ProfessionalDashboard() {
         "success"
       );
       await loadAll();
-    } catch (err: any) {
-      notify(err?.message || "Media upload failed.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Media upload failed."), "error");
     } finally {
       setUploadBusy(false);
     }
   };
 
-  const handlePublishToggle = async (project: any) => {
+  const handlePublishToggle = async (project: ProjectItem) => {
     const nextStatus = project.publication_status === "published" ? "draft" : "published";
     try {
       await api.updateProject(project.id, { publication_status: nextStatus });
       notify(`Project status set to '${nextStatus}'.`, "success");
       await loadAll();
-    } catch (err: any) {
-      notify(err?.message || "Cannot update project status.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Cannot update project status."), "error");
     }
   };
 
@@ -254,8 +277,8 @@ export default function ProfessionalDashboard() {
       await api.deleteMediaAsset(assetId);
       notify("Media asset deleted.", "info");
       await loadAll();
-    } catch (err: any) {
-      notify(err?.message || "Failed to delete asset.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Failed to delete asset."), "error");
     }
   };
 
@@ -265,8 +288,8 @@ export default function ProfessionalDashboard() {
       if (res.data?.url) {
         window.open(res.data.url, "_blank", "noopener,noreferrer");
       }
-    } catch (err: any) {
-      notify(err?.message || "Could not fetch signed asset URL.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Could not fetch signed asset URL."), "error");
     }
   };
 
@@ -289,8 +312,8 @@ export default function ProfessionalDashboard() {
       notify("Verification document submitted securely to admin queue.", "success");
       setVerNotes("");
       await loadAll();
-    } catch (err: any) {
-      notify(err?.message || "Verification submission failed.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Verification submission failed."), "error");
     } finally {
       setUploadBusy(false);
     }
@@ -311,7 +334,7 @@ export default function ProfessionalDashboard() {
         <p className="text-xs text-gray-400">
           Sign in with a professional account to manage onboarding, portfolios, quotations, and bookings.
         </p>
-        <Link href="/login?next=/professional/dashboard" className="inline-block px-5 py-2.5 rounded-xl bg-[#FF5E1E] text-white text-xs font-semibold">
+        <Link href="/login?next=/professional/dashboard" className="inline-block px-5 py-2.5 rounded-xl bg-[#C73D07] text-white text-xs font-semibold">
           Sign In as Professional
         </Link>
       </div>
@@ -373,7 +396,7 @@ export default function ProfessionalDashboard() {
               className="w-full bg-[#1b1c23] border border-white/10 rounded-lg px-3 py-2 text-white"
             />
           </div>
-          <button type="submit" className="w-full py-2.5 rounded-xl bg-[#FF5E1E] text-white font-semibold">
+          <button type="submit" className="w-full py-2.5 rounded-xl bg-[#C73D07] text-white font-semibold">
             Create Studio Profile
           </button>
         </form>
@@ -410,6 +433,7 @@ export default function ProfessionalDashboard() {
               </div>
               <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                 <select
+                  aria-label="Onboarding service category"
                   value={svcCategoryId}
                   onChange={(e) => setSvcCategoryId(e.target.value)}
                   className="bg-[#1b1c23] border border-white/15 rounded-lg px-3 py-2 text-white"
@@ -435,7 +459,7 @@ export default function ProfessionalDashboard() {
                   placeholder="Starting Price (INR)"
                   className="bg-[#1b1c23] border border-white/15 rounded-lg px-3 py-2 text-white"
                 />
-                <button type="submit" className="px-4 py-2 rounded-lg bg-[#FF5E1E] text-white font-semibold">
+                <button type="submit" className="px-4 py-2 rounded-lg bg-[#C73D07] text-white font-semibold">
                   Publish First Service
                 </button>
               </div>
@@ -527,7 +551,7 @@ export default function ProfessionalDashboard() {
                         setQuoteTarget(enq);
                         setQuoteScope(`Coverage for ${enq.title}`);
                       }}
-                      className="px-4 py-2 rounded-xl bg-[#FF5E1E] hover:bg-[#E04E15] text-white font-semibold flex items-center gap-1.5 shrink-0"
+                      className="px-4 py-2 rounded-xl bg-[#C73D07] hover:bg-[#B83606] text-white font-semibold flex items-center gap-1.5 shrink-0"
                     >
                       <Send className="w-3.5 h-3.5" /> Send Quotation
                     </button>
@@ -600,7 +624,7 @@ export default function ProfessionalDashboard() {
                   onChange={(e) => setNewProjLocation(e.target.value)}
                   className="bg-[#1b1c23] border border-white/10 rounded-lg px-3 py-2 text-white"
                 />
-                <button type="submit" className="px-4 py-2 rounded-lg bg-[#FF5E1E] text-white font-semibold flex items-center justify-center gap-1.5">
+                <button type="submit" className="px-4 py-2 rounded-lg bg-[#C73D07] text-white font-semibold flex items-center justify-center gap-1.5">
                   <Plus className="w-3.5 h-3.5" /> Create Draft Project
                 </button>
               </form>
@@ -608,6 +632,7 @@ export default function ProfessionalDashboard() {
               <div className="p-5 rounded-2xl bg-[#14151b] border border-white/10 flex flex-wrap items-center justify-between gap-4">
                 <div className="flex flex-wrap items-center gap-3">
                   <select
+                    aria-label="Target project for media upload"
                     value={uploadProjectId}
                     onChange={(e) => setUploadProjectId(e.target.value)}
                     className="bg-[#1b1c23] border border-white/10 rounded-lg px-3 py-2 text-white"
@@ -667,7 +692,7 @@ export default function ProfessionalDashboard() {
                     </div>
                     {pr.media_assets?.length > 0 && (
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        {pr.media_assets.map((asset: any) => (
+                        {pr.media_assets.map((asset: MediaAssetItem) => (
                           <div key={asset.id} className="p-3 rounded-xl bg-[#1a1b24] border border-white/5 flex items-center justify-between gap-2">
                             <span className="truncate text-gray-300">
                               [{asset.visibility}] {asset.mime_type}
@@ -710,8 +735,13 @@ export default function ProfessionalDashboard() {
                 </h2>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <select
+                    aria-label="KYC document type"
                     value={verDocType}
-                    onChange={(e) => setVerDocType(e.target.value as any)}
+                    onChange={(e) =>
+                      setVerDocType(
+                        e.target.value as "government_id" | "business_license" | "gst_certificate" | "equipment_invoice"
+                      )
+                    }
                     className="bg-[#1b1c23] border border-white/10 rounded-lg px-3 py-2 text-white"
                   >
                     <option value="government_id">Government ID (Aadhaar / PAN)</option>
@@ -726,7 +756,7 @@ export default function ProfessionalDashboard() {
                     onChange={(e) => setVerNotes(e.target.value)}
                     className="bg-[#1b1c23] border border-white/10 rounded-lg px-3 py-2 text-white"
                   />
-                  <label className="px-4 py-2 rounded-lg bg-[#FF5E1E] text-white font-semibold text-center cursor-pointer">
+                  <label className="px-4 py-2 rounded-lg bg-[#C73D07] text-white font-semibold text-center cursor-pointer">
                     {uploadBusy ? "Uploading..." : "Upload Document & Submit"}
                     <input
                       type="file"
@@ -797,7 +827,7 @@ export default function ProfessionalDashboard() {
               <button type="button" onClick={() => setQuoteTarget(null)} className="px-3 py-1.5 rounded-lg bg-white/10 text-white">
                 Cancel
               </button>
-              <button type="submit" className="px-4 py-1.5 rounded-lg bg-[#FF5E1E] text-white font-semibold">
+              <button type="submit" className="px-4 py-1.5 rounded-lg bg-[#C73D07] text-white font-semibold">
                 Send Quotation
               </button>
             </div>

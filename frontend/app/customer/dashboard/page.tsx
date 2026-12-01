@@ -15,7 +15,17 @@ import {
   FileText,
   RotateCcw,
 } from "lucide-react";
-import { api } from "@/lib/api";
+import {
+  BookingItem,
+  BookingPaymentSummary,
+  EnquiryItem,
+  PaymentItem,
+  PaymentLedgerEntryItem,
+  PaymentOrderResult,
+  QuotationItem,
+  api,
+  getErrorMessage,
+} from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
 
@@ -26,29 +36,44 @@ export default function CustomerDashboard() {
   const [activeTab, setActiveTab] = useState<"bookings" | "enquiries">("bookings");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [bookings, setBookings] = useState<any[]>([]);
-  const [enquiries, setEnquiries] = useState<any[]>([]);
+  const [bookings, setBookings] = useState<BookingItem[]>([]);
+  const [enquiries, setEnquiries] = useState<EnquiryItem[]>([]);
 
   // Active modals/drawers
-  const [quoteEnquiry, setQuoteEnquiry] = useState<any | null>(null);
-  const [enquiryQuotes, setEnquiryQuotes] = useState<any[]>([]);
+  const [quoteEnquiry, setQuoteEnquiry] = useState<EnquiryItem | null>(null);
+  const [enquiryQuotes, setEnquiryQuotes] = useState<QuotationItem[]>([]);
   const [loadingQuotes, setLoadingQuotes] = useState(false);
 
-  const [paymentBooking, setPaymentBooking] = useState<any | null>(null);
-  const [paymentSummary, setPaymentSummary] = useState<any | null>(null);
-  const [activeOrder, setActiveOrder] = useState<any | null>(null);
+  const [paymentBooking, setPaymentBooking] = useState<BookingItem | null>(null);
+  const [paymentSummary, setPaymentSummary] = useState<BookingPaymentSummary | null>(null);
+  const [activeOrder, setActiveOrder] = useState<PaymentOrderResult | null>(null);
   const [paymentStage, setPaymentStage] = useState<"advance" | "balance">("advance");
   const [rzpPayId, setRzpPayId] = useState("");
   const [rzpSig, setRzpSig] = useState("");
   const [refundReason, setRefundReason] = useState("");
   const [paymentBusy, setPaymentBusy] = useState(false);
 
-  const [reviewBooking, setReviewBooking] = useState<any | null>(null);
+  const [reviewBooking, setReviewBooking] = useState<BookingItem | null>(null);
   const [ratingVal, setRatingVal] = useState(5);
   const [reviewText, setReviewText] = useState("");
 
-  const [cancelBookingTarget, setCancelBookingTarget] = useState<any | null>(null);
+  const [cancelBookingTarget, setCancelBookingTarget] = useState<BookingItem | null>(null);
   const [cancelReason, setCancelReason] = useState("");
+
+  useEffect(() => {
+    const hasModal = Boolean(quoteEnquiry || paymentBooking || reviewBooking || cancelBookingTarget);
+    if (!hasModal) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setQuoteEnquiry(null);
+        setPaymentBooking(null);
+        setReviewBooking(null);
+        setCancelBookingTarget(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [quoteEnquiry, paymentBooking, reviewBooking, cancelBookingTarget]);
 
   const loadDashboard = useCallback(async () => {
     if (!user) return;
@@ -58,8 +83,8 @@ export default function CustomerDashboard() {
       const [bRes, eRes] = await Promise.all([api.getMyBookings(), api.getMyEnquiries()]);
       setBookings(Array.isArray(bRes.data) ? bRes.data : []);
       setEnquiries(Array.isArray(eRes.data) ? eRes.data : []);
-    } catch (err: any) {
-      setError(err?.message || "Failed to load your bookings and enquiries.");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Failed to load your bookings and enquiries."));
     } finally {
       setLoading(false);
     }
@@ -73,14 +98,14 @@ export default function CustomerDashboard() {
     }
   }, [authLoading, user, loadDashboard]);
 
-  const openQuotations = async (enq: any) => {
+  const openQuotations = async (enq: EnquiryItem) => {
     setQuoteEnquiry(enq);
     setLoadingQuotes(true);
     try {
       const res = await api.getEnquiryQuotations(enq.id);
       setEnquiryQuotes(Array.isArray(res.data) ? res.data : []);
-    } catch (err: any) {
-      notify(err?.message || "Failed to fetch quotations.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Failed to fetch quotations."), "error");
       setEnquiryQuotes([]);
     } finally {
       setLoadingQuotes(false);
@@ -94,20 +119,20 @@ export default function CustomerDashboard() {
       setQuoteEnquiry(null);
       setActiveTab("bookings");
       await loadDashboard();
-    } catch (err: any) {
-      notify(err?.message || "Unable to accept quotation.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Unable to accept quotation."), "error");
     }
   };
 
-  const openPaymentsDrawer = async (booking: any) => {
+  const openPaymentsDrawer = async (booking: BookingItem) => {
     setPaymentBooking(booking);
     setActiveOrder(null);
     setPaymentStage((booking.paid_amount_minor || 0) === 0 ? "advance" : "balance");
     try {
       const res = await api.getBookingPayments(booking.id);
       setPaymentSummary(res.data);
-    } catch (err: any) {
-      notify(err?.message || "Failed to load payment ledger.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Failed to load payment ledger."), "error");
     }
   };
 
@@ -123,15 +148,15 @@ export default function CustomerDashboard() {
       const sumRes = await api.getBookingPayments(paymentBooking.id);
       setPaymentSummary(sumRes.data);
       notify(`Order ${res.data.provider_order_id} created (${res.data.provider}).`, "success");
-    } catch (err: any) {
-      notify(err?.message || "Order creation failed.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Order creation failed."), "error");
     } finally {
       setPaymentBusy(false);
     }
   };
 
   const handleMockCapture = async (paymentId: string) => {
-    if (!paymentBooking) return;
+    if (!paymentBooking || process.env.NEXT_PUBLIC_ENABLE_MOCK_PAYMENTS !== "true") return;
     setPaymentBusy(true);
     try {
       await api.mockCapturePayment(paymentId);
@@ -140,8 +165,8 @@ export default function CustomerDashboard() {
       await loadDashboard();
       const sumRes = await api.getBookingPayments(paymentBooking.id);
       setPaymentSummary(sumRes.data);
-    } catch (err: any) {
-      notify(err?.message || "Mock capture failed.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Mock capture failed."), "error");
     } finally {
       setPaymentBusy(false);
     }
@@ -164,8 +189,8 @@ export default function CustomerDashboard() {
       await loadDashboard();
       const sumRes = await api.getBookingPayments(paymentBooking.id);
       setPaymentSummary(sumRes.data);
-    } catch (err: any) {
-      notify(err?.message || "Signature verification failed.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Signature verification failed."), "error");
     } finally {
       setPaymentBusy(false);
     }
@@ -182,8 +207,8 @@ export default function CustomerDashboard() {
       await loadDashboard();
       const sumRes = await api.getBookingPayments(paymentBooking.id);
       setPaymentSummary(sumRes.data);
-    } catch (err: any) {
-      notify(err?.message || "Refund failed.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Refund failed."), "error");
     } finally {
       setPaymentBusy(false);
     }
@@ -194,8 +219,8 @@ export default function CustomerDashboard() {
       await api.completeBooking(bookingId);
       notify("Booking marked completed & delivered!", "success");
       await loadDashboard();
-    } catch (err: any) {
-      notify(err?.message || "Could not complete booking.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Could not complete booking."), "error");
     }
   };
 
@@ -208,8 +233,8 @@ export default function CustomerDashboard() {
       setCancelBookingTarget(null);
       setCancelReason("");
       await loadDashboard();
-    } catch (err: any) {
-      notify(err?.message || "Could not cancel booking.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Could not cancel booking."), "error");
     }
   };
 
@@ -229,8 +254,8 @@ export default function CustomerDashboard() {
       setReviewBooking(null);
       setReviewText("");
       await loadDashboard();
-    } catch (err: any) {
-      notify(err?.message || "Failed to submit review.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Failed to submit review."), "error");
     }
   };
 
@@ -251,7 +276,7 @@ export default function CustomerDashboard() {
         </p>
         <Link
           href="/login?next=/customer/dashboard"
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#FF5E1E] text-white text-xs font-semibold"
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#C73D07] text-white text-xs font-semibold"
         >
           Sign In <ArrowRight className="w-3.5 h-3.5" />
         </Link>
@@ -270,7 +295,7 @@ export default function CustomerDashboard() {
         </div>
         <Link
           href="/search"
-          className="px-4 py-2.5 rounded-xl bg-[#FF5E1E] hover:bg-[#E04E15] text-white font-semibold text-xs shadow-md transition-colors flex items-center gap-1.5"
+          className="px-4 py-2.5 rounded-xl bg-[#C73D07] hover:bg-[#B83606] text-white font-semibold text-xs shadow-md transition-colors flex items-center gap-1.5"
         >
           <span>Find New Professional</span>
           <ArrowRight className="w-3.5 h-3.5" />
@@ -321,7 +346,7 @@ export default function CustomerDashboard() {
               </p>
               <Link
                 href="/search"
-                className="inline-block px-4 py-2 rounded-xl bg-[#FF5E1E] text-white text-xs font-semibold"
+                className="inline-block px-4 py-2 rounded-xl bg-[#C73D07] text-white text-xs font-semibold"
               >
                 Explore Professionals
               </Link>
@@ -350,7 +375,7 @@ export default function CustomerDashboard() {
                     </div>
                     <div className="flex flex-wrap items-center gap-4 text-xs text-gray-400">
                       <span className="flex items-center gap-1">
-                        <Calendar className="w-3.5 h-3.5 text-gray-500" /> {b.shoot_date}
+                        <Calendar className="w-3.5 h-3.5 text-gray-400" /> {b.shoot_date}
                       </span>
                       <span>•</span>
                       <span>Total: <strong className="text-white">₹{agreedInr.toLocaleString("en-IN")}</strong></span>
@@ -443,7 +468,7 @@ export default function CustomerDashboard() {
                 <button
                   type="button"
                   onClick={() => openQuotations(e)}
-                  className="px-4 py-2 rounded-xl bg-[#FF5E1E] hover:bg-[#E04E15] text-white text-xs font-semibold flex items-center gap-1.5"
+                  className="px-4 py-2 rounded-xl bg-[#C73D07] hover:bg-[#B83606] text-white text-xs font-semibold flex items-center gap-1.5"
                 >
                   <FileText className="w-3.5 h-3.5" /> Review Quotations
                 </button>
@@ -490,7 +515,7 @@ export default function CustomerDashboard() {
                       <button
                         type="button"
                         onClick={() => handleAcceptQuotation(q.id)}
-                        className="mt-2 px-4 py-2 rounded-lg bg-[#FF5E1E] hover:bg-[#E04E15] text-white font-semibold"
+                        className="mt-2 px-4 py-2 rounded-lg bg-[#C73D07] hover:bg-[#B83606] text-white font-semibold"
                       >
                         Accept Quotation & Create Booking
                       </button>
@@ -540,6 +565,7 @@ export default function CustomerDashboard() {
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-white">Payment Stage:</span>
                       <select
+                        aria-label="Select payment stage"
                         value={paymentStage}
                         onChange={(e) => setPaymentStage(e.target.value as "advance" | "balance")}
                         className="bg-[#131418] border border-white/15 rounded-lg px-2.5 py-1.5 text-white"
@@ -552,7 +578,7 @@ export default function CustomerDashboard() {
                       type="button"
                       disabled={paymentBusy}
                       onClick={handleCreateOrder}
-                      className="px-4 py-2 rounded-lg bg-[#FF5E1E] hover:bg-[#E04E15] disabled:opacity-50 text-white font-semibold"
+                      className="px-4 py-2 rounded-lg bg-[#C73D07] hover:bg-[#B83606] disabled:opacity-50 text-white font-semibold"
                     >
                       {paymentBusy ? "Processing..." : "Create Payment Order"}
                     </button>
@@ -565,7 +591,7 @@ export default function CustomerDashboard() {
                         <strong className="text-white">₹{Math.round(activeOrder.amount_minor / 100).toLocaleString("en-IN")}</strong>
                       </p>
 
-                      {activeOrder.provider === "mock" ? (
+                      {process.env.NEXT_PUBLIC_ENABLE_MOCK_PAYMENTS === "true" && activeOrder.provider === "mock" ? (
                         <button
                           type="button"
                           disabled={paymentBusy}
@@ -602,10 +628,10 @@ export default function CustomerDashboard() {
                 </div>
               )}
 
-            {paymentSummary?.payments?.length > 0 && (
+            {(paymentSummary?.payments?.length ?? 0) > 0 && (
               <div className="space-y-2">
                 <h3 className="font-bold text-white">Payment Transactions</h3>
-                {paymentSummary.payments.map((p: any) => (
+                {paymentSummary?.payments.map((p: PaymentItem) => (
                   <div key={p.id} className="p-3 rounded-lg bg-[#1a1b24] border border-white/5 flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <span className="font-semibold text-white capitalize">{p.payment_type}</span> • {p.provider_order_id} •{" "}
@@ -635,11 +661,11 @@ export default function CustomerDashboard() {
               </div>
             )}
 
-            {paymentSummary?.ledger_entries?.length > 0 && (
+            {(paymentSummary?.ledger_entries?.length ?? 0) > 0 && (
               <div className="space-y-2">
                 <h3 className="font-bold text-white">Append-Only Ledger Entries</h3>
                 <div className="space-y-1">
-                  {paymentSummary.ledger_entries.map((entry: any) => (
+                  {paymentSummary?.ledger_entries.map((entry: PaymentLedgerEntryItem) => (
                     <div key={entry.id} className="p-2.5 rounded bg-black/30 flex items-center justify-between text-[11px] text-gray-300">
                       <span>{entry.entry_type} ({entry.direction}) — {entry.notes}</span>
                       <span className="font-semibold text-white">₹{Math.round(entry.amount_minor / 100).toLocaleString("en-IN")}</span>
@@ -687,8 +713,9 @@ export default function CustomerDashboard() {
               Reviews enter admin moderation (<code className="text-amber-300">pending</code>) before updating public studio ratings.
             </p>
             <div className="space-y-1">
-              <label className="font-semibold text-gray-300">Overall Rating (1–5)</label>
+              <label htmlFor="review-rating-select" className="font-semibold text-gray-300">Overall Rating (1–5)</label>
               <select
+                id="review-rating-select"
                 value={ratingVal}
                 onChange={(e) => setRatingVal(Number(e.target.value))}
                 className="w-full bg-[#1b1c23] border border-white/15 rounded-lg px-3 py-2 text-white"
@@ -714,7 +741,7 @@ export default function CustomerDashboard() {
               <button type="button" onClick={() => setReviewBooking(null)} className="px-3 py-1.5 rounded-lg bg-white/10 text-white">
                 Cancel
               </button>
-              <button type="submit" className="px-4 py-1.5 rounded-lg bg-[#FF5E1E] text-white font-semibold">
+              <button type="submit" className="px-4 py-1.5 rounded-lg bg-[#C73D07] text-white font-semibold">
                 Submit Review
               </button>
             </div>

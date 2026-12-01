@@ -2,13 +2,12 @@
 
 import { Suspense, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Camera, Lock, Mail, ArrowRight, AlertCircle, Loader2 } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 
 function LoginFormContent() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const { refreshUser } = useAuth();
   const [email, setEmail] = useState("");
@@ -26,19 +25,18 @@ function LoginFormContent() {
 
     try {
       const res = await api.login({ email, password });
-      const user = res.data.user || res.data;
+      const user = res.data.user;
       await refreshUser();
-      if (safeNext) {
-        router.push(safeNext);
-      } else if (user.role === "professional") {
-        router.push("/professional/dashboard");
-      } else if (user.role === "admin") {
-        router.push("/admin/dashboard");
-      } else {
-        router.push("/customer/dashboard");
-      }
-    } catch (err: any) {
-      setError(err.message || "Failed to sign in. Please verify your credentials.");
+      const targetPath = safeNext
+        ? safeNext
+        : user?.role === "professional"
+          ? "/professional/dashboard"
+          : user?.role === "admin"
+            ? "/admin/dashboard"
+            : "/customer/dashboard";
+      window.location.assign(targetPath);
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Failed to sign in. Please verify your credentials."));
     } finally {
       setLoading(false);
     }
@@ -48,7 +46,7 @@ function LoginFormContent() {
     <div className="min-h-[80vh] flex items-center justify-center px-4 py-12">
       <div className="w-full max-w-md p-8 rounded-3xl bg-[#14151b] border border-white/10 shadow-2xl space-y-6">
         <div className="text-center space-y-2">
-          <div className="w-12 h-12 rounded-2xl bg-[#FF5E1E] mx-auto flex items-center justify-center shadow-lg shadow-[#FF5E1E]/25">
+          <div className="w-12 h-12 rounded-2xl bg-[#C73D07] mx-auto flex items-center justify-center shadow-lg shadow-[#FF5E1E]/25">
             <Camera className="w-6 h-6 text-white" />
           </div>
           <h1 className="text-2xl font-extrabold text-white">Welcome Back</h1>
@@ -64,10 +62,11 @@ function LoginFormContent() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-gray-300">Email Address</label>
+            <label htmlFor="login-email" className="text-xs font-semibold text-gray-300">Email Address</label>
             <div className="relative">
-              <Mail className="w-4 h-4 text-gray-500 absolute left-3.5 top-3" />
+              <Mail className="w-4 h-4 text-gray-400 absolute left-3.5 top-3" />
               <input
+                id="login-email"
                 type="email"
                 required
                 value={email}
@@ -80,14 +79,15 @@ function LoginFormContent() {
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-gray-300">Password</label>
+              <label htmlFor="login-password" className="text-xs font-semibold text-gray-300">Password</label>
               <Link href="/forgot-password" className="text-[11px] text-[#FF5E1E] hover:underline">
                 Forgot password?
               </Link>
             </div>
             <div className="relative">
-              <Lock className="w-4 h-4 text-gray-500 absolute left-3.5 top-3" />
+              <Lock className="w-4 h-4 text-gray-400 absolute left-3.5 top-3" />
               <input
+                id="login-password"
                 type="password"
                 required
                 value={password}
@@ -101,7 +101,7 @@ function LoginFormContent() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-3 rounded-xl bg-[#FF5E1E] hover:bg-[#E04E15] text-white font-semibold text-xs shadow-lg shadow-[#FF5E1E]/20 transition-all flex items-center justify-center gap-2"
+            className="w-full py-3 rounded-xl bg-[#C73D07] hover:bg-[#B83606] text-white font-semibold text-xs shadow-lg shadow-[#FF5E1E]/20 transition-all flex items-center justify-center gap-2"
           >
             {loading ? "Authenticating..." : "Sign In to Account"}
             {!loading && <ArrowRight className="w-4 h-4" />}

@@ -102,11 +102,12 @@ class Settings(BaseSettings):
     AI_TIMEOUT_SECONDS: int = 15
     AI_ENABLED: bool = True
 
-    # Payments
+    # Payments & Error Tracking
     PAYMENT_PROVIDER: str = "mock"
     RAZORPAY_KEY_ID: str = ""
     RAZORPAY_KEY_SECRET: str = ""
     RAZORPAY_WEBHOOK_SECRET: str = ""
+    SENTRY_DSN: str = ""
 
     @model_validator(mode="after")
     def validate_production_security(self) -> "Settings":

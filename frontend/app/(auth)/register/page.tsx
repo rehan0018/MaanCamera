@@ -2,13 +2,11 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Camera, User, Briefcase, ArrowRight, AlertCircle } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 
 export default function RegisterPage() {
-  const router = useRouter();
   const { refreshUser } = useAuth();
   const [role, setRole] = useState<"customer" | "professional">("customer");
   const [fullName, setFullName] = useState("");
@@ -44,12 +42,12 @@ export default function RegisterPage() {
       await refreshUser();
 
       if (role === "professional") {
-        router.push("/professional/dashboard");
+        window.location.assign("/professional/dashboard");
       } else {
-        router.push("/customer/dashboard");
+        window.location.assign("/customer/dashboard");
       }
-    } catch (err: any) {
-      setError(err.message || "Registration failed. Please check your inputs.");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Registration failed. Please check your inputs."));
     } finally {
       setLoading(false);
     }
@@ -59,7 +57,7 @@ export default function RegisterPage() {
     <div className="min-h-[85vh] flex items-center justify-center px-4 py-12">
       <div className="w-full max-w-md p-8 rounded-3xl bg-[#14151b] border border-white/10 shadow-2xl space-y-6">
         <div className="text-center space-y-2">
-          <div className="w-12 h-12 rounded-2xl bg-[#FF5E1E] mx-auto flex items-center justify-center shadow-lg shadow-[#FF5E1E]/25">
+          <div className="w-12 h-12 rounded-2xl bg-[#C73D07] mx-auto flex items-center justify-center shadow-lg shadow-[#FF5E1E]/25">
             <Camera className="w-6 h-6 text-white" />
           </div>
           <h1 className="text-2xl font-extrabold text-white">Join MaanCamera</h1>
@@ -78,7 +76,7 @@ export default function RegisterPage() {
             type="button"
             onClick={() => setRole("customer")}
             className={`py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 ${
-              role === "customer" ? "bg-[#FF5E1E] text-white shadow-md" : "text-gray-400 hover:text-white"
+              role === "customer" ? "bg-[#C73D07] text-white shadow-md" : "text-gray-400 hover:text-white"
             }`}
           >
             <User className="w-3.5 h-3.5" /> Customer
@@ -87,7 +85,7 @@ export default function RegisterPage() {
             type="button"
             onClick={() => setRole("professional")}
             className={`py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 ${
-              role === "professional" ? "bg-[#FF5E1E] text-white shadow-md" : "text-gray-400 hover:text-white"
+              role === "professional" ? "bg-[#C73D07] text-white shadow-md" : "text-gray-400 hover:text-white"
             }`}
           >
             <Briefcase className="w-3.5 h-3.5" /> Professional / Studio
@@ -159,7 +157,7 @@ export default function RegisterPage() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-3 rounded-xl bg-[#FF5E1E] hover:bg-[#E04E15] text-white font-semibold text-xs shadow-lg shadow-[#FF5E1E]/20 transition-all flex items-center justify-center gap-2"
+            className="w-full py-3 rounded-xl bg-[#C73D07] hover:bg-[#B83606] text-white font-semibold text-xs shadow-lg shadow-[#FF5E1E]/20 transition-all flex items-center justify-center gap-2"
           >
             {loading ? "Creating Account..." : "Complete Registration"}
             {!loading && <ArrowRight className="w-4 h-4" />}

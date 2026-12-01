@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { KeyRound, ArrowLeft } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import { useToast } from "@/components/ToastProvider";
 
 export default function ForgotPasswordPage() {
@@ -23,8 +23,8 @@ export default function ForgotPasswordPage() {
       await api.requestPasswordReset({ email: email.trim() });
       notify("If that email exists, a reset token has been queued.", "success");
       setStep("confirm");
-    } catch (err: any) {
-      notify(err?.message || "Failed to request password reset.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Failed to request password reset."), "error");
     } finally {
       setBusy(false);
     }
@@ -37,8 +37,8 @@ export default function ForgotPasswordPage() {
       await api.confirmPasswordReset({ token: token.trim(), new_password: newPassword });
       notify("Password updated cleanly! Please sign in.", "success");
       router.push("/login");
-    } catch (err: any) {
-      notify(err?.message || "Reset confirmation failed.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Reset confirmation failed."), "error");
     } finally {
       setBusy(false);
     }
@@ -67,7 +67,7 @@ export default function ForgotPasswordPage() {
               onChange={(e) => setEmail(e.target.value)}
               className="w-full bg-[#1b1c23] border border-white/10 rounded-xl px-4 py-2.5 text-white"
             />
-            <button type="submit" disabled={busy} className="w-full py-2.5 rounded-xl bg-[#FF5E1E] text-white font-semibold">
+            <button type="submit" disabled={busy} className="w-full py-2.5 rounded-xl bg-[#C73D07] text-white font-semibold">
               {busy ? "Sending..." : "Send Password Reset Link"}
             </button>
           </form>
@@ -90,7 +90,7 @@ export default function ForgotPasswordPage() {
               onChange={(e) => setNewPassword(e.target.value)}
               className="w-full bg-[#1b1c23] border border-white/10 rounded-xl px-4 py-2.5 text-white"
             />
-            <button type="submit" disabled={busy} className="w-full py-2.5 rounded-xl bg-[#FF5E1E] text-white font-semibold">
+            <button type="submit" disabled={busy} className="w-full py-2.5 rounded-xl bg-[#C73D07] text-white font-semibold">
               {busy ? "Updating..." : "Confirm New Password"}
             </button>
           </form>

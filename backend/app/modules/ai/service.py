@@ -72,15 +72,19 @@ class AIService:
 
         q_lower = query.lower()
 
-        # Categories
+        # Categories aligned with seeded Category slugs
         if "wedding" in q_lower:
             extracted["category"].append("wedding-photography")
         if "cinematic" in q_lower or "video" in q_lower or "film" in q_lower:
-            extracted["category"].append("cinematic-films")
+            extracted["category"].append("videography")
+        if "drone" in q_lower or "aerial" in q_lower:
+            extracted["category"].append("aerial-drone")
+        if "fashion" in q_lower or "editorial" in q_lower:
+            extracted["category"].append("fashion-editorial")
+        if "portrait" in q_lower or "headshot" in q_lower:
+            extracted["category"].append("portrait-headshots")
         if "candid" in q_lower:
             extracted["style"].append("candid")
-        if "portrait" in q_lower:
-            extracted["category"].append("portrait-fashion")
 
         # Cities
         for city in ["pune", "mumbai", "delhi", "bengaluru", "hyderabad", "jaipur", "goa", "chennai"]:

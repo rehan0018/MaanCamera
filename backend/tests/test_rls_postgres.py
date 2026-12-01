@@ -1,5 +1,6 @@
 """PostgreSQL FORCE ROW LEVEL SECURITY, non-owner role, and after_begin persistence tests."""
 
+import os
 import uuid
 from datetime import UTC, date, datetime, timedelta
 
@@ -36,8 +37,8 @@ class _FakeSession:
 
 
 @pytest.mark.asyncio
-async def test_after_begin_hook_reapplies_rls_gucs_on_every_transaction(session_factory):
-    # 1. Verify hook emits transaction-local set_config calls for Postgres dialect connections
+async def test_after_begin_hook_reapplies_rls_gucs_on_every_transaction():
+    # Verify hook emits transaction-local set_config calls for Postgres dialect connections
     conn = _FakeConnection("postgresql")
     sess = _FakeSession(uid="user-123", role="customer")
     _apply_rls_context_on_begin(sess, None, conn)  # type: ignore[arg-type]
@@ -49,11 +50,17 @@ async def test_after_begin_hook_reapplies_rls_gucs_on_every_transaction(session_
     _apply_rls_context_on_begin(_FakeSession(), None, conn_unset)  # type: ignore[arg-type]
     assert conn_unset.calls[0][1] == {"uid": "", "role": ""}
 
-    # 2. Live PostgreSQL verification when TEST_DATABASE_URL points to Postgres
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(
+    not os.environ.get("TEST_DATABASE_URL", "").startswith("postgresql"),
+    reason="Requires live PostgreSQL TEST_DATABASE_URL (executed in CI Backend Postgres job)",
+)
+async def test_postgres_live_rls_and_after_commit_isolation(session_factory):
+    # Live PostgreSQL verification when TEST_DATABASE_URL points to Postgres
     async with session_factory() as check_sess:
         is_postgres = bool(check_sess.bind and check_sess.bind.dialect.name == "postgresql")
-    if not is_postgres:
-        return
+    assert is_postgres, "Expected PostgreSQL engine when TEST_DATABASE_URL is configured"
 
     cust_a_id = uuid.uuid4()
     cust_b_id = uuid.uuid4()

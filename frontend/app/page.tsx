@@ -18,30 +18,9 @@ import {
   AlertCircle,
   RefreshCw,
 } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, CategoryItem, getErrorMessage, SearchCandidate } from "@/lib/api";
 
-interface CategoryItem {
-  id: string;
-  name: string;
-  slug: string;
-  description?: string | null;
-}
-
-interface SearchProItem {
-  id: string;
-  display_name: string;
-  slug: string;
-  headline?: string | null;
-  profile_image?: string | null;
-  cover_image?: string | null;
-  base_city: string;
-  state: string;
-  years_experience: number;
-  avg_rating: number;
-  total_reviews: number;
-  starting_price_minor?: number | null;
-  verification_status: string;
-}
+type SearchProItem = SearchCandidate;
 
 export default function HomePage() {
   const router = useRouter();
@@ -68,8 +47,8 @@ export default function HomePage() {
         const allRes = await api.searchProfessionals({ limit: 6 });
         setFeaturedPros(Array.isArray(allRes.data?.results) ? allRes.data.results : []);
       }
-    } catch (err: any) {
-      setLoadError(err?.message || "Unable to reach marketplace backend right now.");
+    } catch (err: unknown) {
+      setLoadError(getErrorMessage(err, "Unable to reach marketplace backend right now."));
       setCategories([]);
       setFeaturedPros([]);
     } finally {
@@ -149,7 +128,7 @@ export default function HomePage() {
 
             <button
               type="submit"
-              className="px-6 py-3 rounded-xl bg-[#FF5E1E] hover:bg-[#E04E15] text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-lg shadow-[#FF5E1E]/25 transition-all"
+              className="px-6 py-3 rounded-xl bg-[#C73D07] hover:bg-[#B83606] text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-lg shadow-[#FF5E1E]/25 transition-all"
             >
               <Search className="w-4 h-4" />
               <span>Search</span>
@@ -157,7 +136,7 @@ export default function HomePage() {
           </form>
 
           <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-gray-400 pt-2">
-            <span className="text-gray-500">Quick prompts:</span>
+            <span className="text-gray-400">Quick prompts:</span>
             {[
               "Candid wedding photographer in Pune under 50k",
               "Cinematic drone videographer Mumbai",
@@ -225,7 +204,7 @@ export default function HomePage() {
                   <h3 className="font-semibold text-white text-sm group-hover:text-[#FF5E1E] transition-colors">
                     {cat.name}
                   </h3>
-                  <span className="text-xs text-gray-500 line-clamp-1">
+                  <span className="text-xs text-gray-400 line-clamp-1">
                     {cat.description || cat.slug}
                   </span>
                 </div>
@@ -301,7 +280,7 @@ export default function HomePage() {
                         <span className="text-xs text-gray-400 shrink-0">{pro.years_experience} yrs</span>
                       </div>
                       <div className="flex items-center gap-1 text-xs text-gray-400 mt-1">
-                        <MapPin className="w-3.5 h-3.5 text-gray-500" />
+                        <MapPin className="w-3.5 h-3.5 text-gray-400" />
                         <span>{pro.base_city}, {pro.state}</span>
                       </div>
                       {pro.headline && (
@@ -311,7 +290,7 @@ export default function HomePage() {
 
                     <div className="pt-3 border-t border-white/5 flex items-center justify-between">
                       <div>
-                        <span className="text-[10px] uppercase tracking-wider text-gray-500 block">
+                        <span className="text-[10px] uppercase tracking-wider text-gray-400 block">
                           Starting from
                         </span>
                         <span className="font-bold text-white text-sm">
@@ -328,7 +307,7 @@ export default function HomePage() {
                         </Link>
                         <Link
                           href={`/professionals/${encodeURIComponent(pro.slug)}`}
-                          className="px-3.5 py-2 rounded-lg bg-[#FF5E1E] hover:bg-[#E04E15] text-white text-xs font-semibold shadow-md transition-all"
+                          className="px-3.5 py-2 rounded-lg bg-[#C73D07] hover:bg-[#B83606] text-white text-xs font-semibold shadow-md transition-all"
                         >
                           View Profile
                         </Link>
@@ -401,7 +380,7 @@ export default function HomePage() {
           <div className="flex flex-col sm:flex-row gap-3">
             <Link
               href="/register"
-              className="px-6 py-3.5 rounded-xl bg-[#FF5E1E] hover:bg-[#E04E15] text-white font-semibold text-sm shadow-xl shadow-[#FF5E1E]/20 text-center transition-all"
+              className="px-6 py-3.5 rounded-xl bg-[#C73D07] hover:bg-[#B83606] text-white font-semibold text-sm shadow-xl shadow-[#FF5E1E]/20 text-center transition-all"
             >
               Register as Professional
             </Link>

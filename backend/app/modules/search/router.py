@@ -1,5 +1,7 @@
 """Search and Comparison HTTP endpoints."""
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,16 +18,20 @@ router = APIRouter(prefix="", tags=["Search & Comparison"])
 
 @router.get("/search/professionals")
 async def search_professionals(
-    category_slug: str = Query(None, description="Category filter (e.g. wedding-photography)"),
-    city: str = Query(None, description="City name (e.g. Pune, Mumbai)"),
+    q: str | None = Query(None, description="Keyword search across studio name, headline, bio, and projects"),
+    category_slug: str | None = Query(None, description="Category filter (e.g. wedding-photography)"),
+    city: str | None = Query(None, description="City name (e.g. Pune, Mumbai)"),
+    shoot_date: date | None = Query(None, description="Exclude professionals already booked on this date"),
     verified_only: bool = Query(False, description="Filter only verified profiles"),
     page: int = Query(1, ge=1),
     limit: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
 ):
     params = SearchFilterParams(
+        q=q,
         category_slug=category_slug,
         city=city,
+        shoot_date=shoot_date,
         verified_only=verified_only,
         page=page,
         limit=limit,

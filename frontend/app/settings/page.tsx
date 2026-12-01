@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Shield, Key, Smartphone, Download, Trash2, Loader2, LogOut } from "lucide-react";
-import { api, ConsentRecordItem, UserSessionItem } from "@/lib/api";
+import { api, ConsentRecordItem, getErrorMessage, UserSessionItem } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
 
@@ -25,8 +25,8 @@ export default function SettingsPage() {
       const [sRes, cRes] = await Promise.all([api.listSessions(), api.getMyConsents()]);
       setSessions(Array.isArray(sRes.data) ? sRes.data : []);
       setConsents(Array.isArray(cRes.data) ? cRes.data : []);
-    } catch (err: any) {
-      notify(err?.message || "Failed to load security settings.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Failed to load security settings."), "error");
     }
   }, [user, notify]);
 
@@ -50,7 +50,7 @@ export default function SettingsPage() {
       <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-4">
         <h1 className="text-2xl font-extrabold text-white">Account & Privacy Settings</h1>
         <p className="text-xs text-gray-400">Sign in to manage 2FA, sessions, OTP verification, and DPDPA privacy controls.</p>
-        <Link href="/login?next=/settings" className="inline-block px-5 py-2.5 rounded-xl bg-[#FF5E1E] text-white text-xs font-semibold">
+        <Link href="/login?next=/settings" className="inline-block px-5 py-2.5 rounded-xl bg-[#C73D07] text-white text-xs font-semibold">
           Sign In
         </Link>
       </div>
@@ -72,7 +72,7 @@ export default function SettingsPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="p-4 rounded-xl bg-[#1a1b24] space-y-2">
             <div className="font-semibold text-white">
-              Email: {user.email_verified ? "Verified" : "Unverified"}
+              Email: {user.email_verified_at || user.email_verified ? "Verified" : "Unverified"}
             </div>
             <button
               type="button"
@@ -92,7 +92,7 @@ export default function SettingsPage() {
               <button
                 type="button"
                 onClick={() => api.confirmEmailVerification({ token: emailToken }).then(() => { notify("Email verified!", "success"); refreshUser(); }).catch((e) => notify(e.message, "error"))}
-                className="px-3 py-1 rounded bg-[#FF5E1E] text-white font-semibold"
+                className="px-3 py-1 rounded bg-[#C73D07] text-white font-semibold"
               >
                 Verify
               </button>
@@ -101,7 +101,7 @@ export default function SettingsPage() {
 
           <div className="p-4 rounded-xl bg-[#1a1b24] space-y-2">
             <div className="font-semibold text-white">
-              Phone OTP: {user.phone_verified ? "Verified" : "Unverified"}
+              Phone OTP: {user.phone_verified_at || user.phone_verified ? "Verified" : "Unverified"}
             </div>
             <div className="flex gap-2">
               <input
@@ -130,7 +130,7 @@ export default function SettingsPage() {
               <button
                 type="button"
                 onClick={() => api.confirmPhoneOtp({ code: phoneOtp }).then(() => { notify("Phone verified!", "success"); refreshUser(); }).catch((e) => notify(e.message, "error"))}
-                className="px-3 py-1 rounded bg-[#FF5E1E] text-white font-semibold"
+                className="px-3 py-1 rounded bg-[#C73D07] text-white font-semibold"
               >
                 Confirm
               </button>

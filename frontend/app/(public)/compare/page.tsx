@@ -4,27 +4,13 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, Star, ShieldCheck, SlidersHorizontal, Loader2, AlertCircle } from "lucide-react";
-import { api } from "@/lib/api";
-
-interface ComparedPro {
-  id: string;
-  display_name: string;
-  slug: string;
-  headline?: string | null;
-  base_city: string;
-  years_experience: number;
-  avg_rating: number;
-  total_reviews: number;
-  verification_status: string;
-  travel_available: boolean;
-  services: string[];
-}
+import { api, ComparedPro, getErrorMessage, SearchCandidate } from "@/lib/api";
 
 function CompareContent() {
   const searchParams = useSearchParams();
   const idsParam = searchParams.get("ids") || "";
 
-  const [candidates, setCandidates] = useState<any[]>([]);
+  const [candidates, setCandidates] = useState<SearchCandidate[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>(
     idsParam
       .split(",")
@@ -43,10 +29,10 @@ function CompareContent() {
         const list = Array.isArray(res.data?.results) ? res.data.results : [];
         setCandidates(list);
         if (selectedIds.length === 0 && list.length >= 2) {
-          setSelectedIds(list.slice(0, 3).map((p: any) => p.id));
+          setSelectedIds(list.slice(0, 3).map((p) => p.id));
         }
       })
-      .catch((err) => setError(err?.message || "Unable to fetch professionals for comparison."));
+      .catch((err: unknown) => setError(getErrorMessage(err, "Unable to fetch professionals for comparison.")));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -61,8 +47,8 @@ function CompareContent() {
       try {
         const res = await api.compareProfessionals(selectedIds);
         setCompared(Array.isArray(res.data?.professionals) ? res.data.professionals : []);
-      } catch (err: any) {
-        setError(err?.message || "Failed to compare selected professionals.");
+      } catch (err: unknown) {
+        setError(getErrorMessage(err, "Failed to compare selected professionals."));
         setCompared([]);
       } finally {
         setLoading(false);
@@ -107,6 +93,7 @@ function CompareContent() {
                 <button
                   key={cand.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => toggleCandidate(cand.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
                     active
@@ -157,7 +144,7 @@ function CompareContent() {
                         <ShieldCheck className="w-3.5 h-3.5" /> Verified Studio
                       </div>
                     ) : (
-                      <div className="text-gray-500 text-[11px] mt-1 capitalize">{p.verification_status}</div>
+                      <div className="text-gray-400 text-[11px] mt-1 capitalize">{p.verification_status}</div>
                     )}
                   </th>
                 ))}
@@ -200,7 +187,7 @@ function CompareContent() {
                         </div>
                       ))
                     ) : (
-                      <span className="text-gray-500">None listed</span>
+                      <span className="text-gray-400">None listed</span>
                     )}
                   </td>
                 ))}
@@ -223,7 +210,7 @@ function CompareContent() {
                   <td key={p.id} className="p-4">
                     <Link
                       href={`/professionals/${encodeURIComponent(p.slug)}?enquire=1`}
-                      className="block text-center px-4 py-2 rounded-xl bg-[#FF5E1E] hover:bg-[#E04E15] text-white font-semibold text-xs transition-colors shadow-md shadow-[#FF5E1E]/20"
+                      className="block text-center px-4 py-2 rounded-xl bg-[#C73D07] hover:bg-[#B83606] text-white font-semibold text-xs transition-colors shadow-md shadow-[#FF5E1E]/20"
                     >
                       View & Request Quote
                     </Link>

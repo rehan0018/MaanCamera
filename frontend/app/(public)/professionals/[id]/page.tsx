@@ -16,7 +16,20 @@ import {
   Sparkles,
   Wrench,
 } from "lucide-react";
-import { ApiClientError, api } from "@/lib/api";
+import {
+  ApiClientError,
+  CategoryItem,
+  EquipmentItem,
+  MediaAssetItem,
+  PortfolioItem,
+  ProfessionalDetail,
+  ProjectItem,
+  ReviewItem,
+  ReviewSummaryResult,
+  ServiceItem,
+  api,
+  getErrorMessage,
+} from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
 
@@ -28,11 +41,11 @@ function ProfileDetailContent() {
   const { notify } = useToast();
   const profSlugOrId = params?.id || "";
 
-  const [profile, setProfile] = useState<any>(null);
-  const [projects, setProjects] = useState<any[]>([]);
-  const [reviews, setReviews] = useState<any[]>([]);
-  const [categories, setCategories] = useState<any[]>([]);
-  const [aiSummary, setAiSummary] = useState<{ summary: string; highlights: string[] } | null>(null);
+  const [profile, setProfile] = useState<ProfessionalDetail | null>(null);
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
+  const [reviews, setReviews] = useState<ReviewItem[]>([]);
+  const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [aiSummary, setAiSummary] = useState<ReviewSummaryResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -45,6 +58,15 @@ function ProfileDetailContent() {
   const [enqLocation, setEnqLocation] = useState("");
   const [enqBudgetInr, setEnqBudgetInr] = useState("50000");
   const [submittingEnquiry, setSubmittingEnquiry] = useState(false);
+
+  useEffect(() => {
+    if (!showEnquiryModal) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setShowEnquiryModal(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showEnquiryModal]);
 
   const loadAll = useCallback(async () => {
     if (!profSlugOrId) return;
@@ -70,18 +92,18 @@ function ProfileDetailContent() {
         api.getProfessionalPortfolios(p.id),
         api.getProfessionalReviews(p.id),
       ]);
-      const ports = Array.isArray(portRes.data) ? portRes.data : [];
+      const ports: PortfolioItem[] = Array.isArray(portRes.data) ? portRes.data : [];
       setReviews(Array.isArray(revRes.data) ? revRes.data : []);
 
       const projectBatches = await Promise.all(
-        ports.map((pt: any) => api.getPortfolioProjects(pt.id).catch(() => ({ data: [] })))
+        ports.map((pt) => api.getPortfolioProjects(pt.id).catch(() => ({ data: [] as ProjectItem[] })))
       );
       const flatProjects = projectBatches.flatMap((batch) =>
         Array.isArray(batch.data) ? batch.data : []
       );
       setProjects(flatProjects);
-    } catch (err: any) {
-      setError(err?.message || "Unable to load studio profile.");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Unable to load studio profile."));
     } finally {
       setLoading(false);
     }
@@ -117,8 +139,8 @@ function ProfileDetailContent() {
       notify("Enquiry sent directly to " + profile.display_name, "success");
       setShowEnquiryModal(false);
       router.push("/customer/dashboard");
-    } catch (err: any) {
-      notify(err?.message || "Failed to send enquiry.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Failed to send enquiry."), "error");
     } finally {
       setSubmittingEnquiry(false);
     }
@@ -129,11 +151,11 @@ function ProfileDetailContent() {
     try {
       const res = await api.summarizeReviews(profile.id);
       setAiSummary(res.data);
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (err instanceof ApiClientError && err.status === 401) {
         notify("Sign in to view AI review synthesis.", "info");
       } else {
-        notify(err?.message || "Failed to synthesize reviews.", "error");
+        notify(getErrorMessage(err, "Failed to synthesize reviews."), "error");
       }
     }
   };
@@ -149,8 +171,8 @@ function ProfileDetailContent() {
         details: "Flagged from studio profile for moderator review",
       });
       notify("Review flagged for admin moderation.", "success");
-    } catch (err: any) {
-      notify(err?.message || "Could not submit content report.", "error");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Could not submit content report."), "error");
     }
   };
 
@@ -222,7 +244,7 @@ function ProfileDetailContent() {
           <button
             type="button"
             onClick={() => setShowEnquiryModal(true)}
-            className="px-5 py-2.5 rounded-xl bg-[#FF5E1E] hover:bg-[#E04E15] text-white text-xs font-semibold flex items-center gap-2 shadow-lg shadow-[#FF5E1E]/20"
+            className="px-5 py-2.5 rounded-xl bg-[#C73D07] hover:bg-[#B83606] text-white text-xs font-semibold flex items-center gap-2 shadow-lg shadow-[#FF5E1E]/20"
           >
             <Send className="w-3.5 h-3.5" /> Request Quotation
           </button>
@@ -235,7 +257,7 @@ function ProfileDetailContent() {
           <h2 className="text-base font-bold text-white">Services & Packages</h2>
           {Array.isArray(profile.services) && profile.services.length > 0 ? (
             <div className="space-y-3">
-              {profile.services.map((svc: any) => (
+              {profile.services.map((svc: ServiceItem) => (
                 <div key={svc.id} className="p-4 rounded-xl bg-[#1a1b24] border border-white/5 space-y-2">
                   <div className="flex items-center justify-between gap-4">
                     <div className="font-bold text-white text-sm">{svc.name}</div>
@@ -248,7 +270,7 @@ function ProfileDetailContent() {
               ))}
             </div>
           ) : (
-            <p className="text-xs text-gray-500">No active services published yet.</p>
+            <p className="text-xs text-gray-400">No active services published yet.</p>
           )}
         </div>
 
@@ -258,15 +280,15 @@ function ProfileDetailContent() {
           </h2>
           {Array.isArray(profile.equipment_list) && profile.equipment_list.length > 0 ? (
             <ul className="space-y-2 text-xs text-gray-300">
-              {profile.equipment_list.map((eq: any) => (
+              {profile.equipment_list.map((eq: EquipmentItem) => (
                 <li key={eq.id} className="flex items-center justify-between p-2.5 rounded-lg bg-[#1a1b24]">
                   <span>{eq.brand} {eq.model}</span>
-                  <span className="text-[10px] uppercase text-gray-500">{eq.equipment_type}</span>
+                  <span className="text-[10px] uppercase text-gray-400">{eq.equipment_type}</span>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="text-xs text-gray-500">Camera gear details pending verification.</p>
+            <p className="text-xs text-gray-400">Camera gear details pending verification.</p>
           )}
         </div>
       </div>
@@ -291,13 +313,13 @@ function ProfileDetailContent() {
                 </div>
                 {Array.isArray(proj.media_assets) && proj.media_assets.length > 0 ? (
                   <div className="grid grid-cols-2 gap-2">
-                    {proj.media_assets.map((asset: any) => (
+                    {proj.media_assets.map((asset: MediaAssetItem) => (
                       <div key={asset.id} className="h-36 rounded-xl overflow-hidden bg-black/40 border border-white/5 flex items-center justify-center">
                         {asset.public_url ? (
                           <img src={asset.public_url} alt={proj.title} className="w-full h-full object-cover" />
                         ) : (
-                          <div className="text-[11px] text-gray-500 text-center px-2">
-                            <Camera className="w-5 h-5 mx-auto mb-1 text-gray-600" />
+                          <div className="text-[11px] text-gray-400 text-center px-2">
+                            <Camera className="w-5 h-5 mx-auto mb-1 text-gray-400" />
                             <span>Asset processing</span>
                           </div>
                         )}
@@ -305,7 +327,7 @@ function ProfileDetailContent() {
                     ))}
                   </div>
                 ) : (
-                  <p className="text-xs text-gray-500">No public gallery images in this project yet.</p>
+                  <p className="text-xs text-gray-400">No public gallery images in this project yet.</p>
                 )}
               </div>
             ))}
@@ -330,13 +352,20 @@ function ProfileDetailContent() {
 
         {aiSummary && (
           <div className="p-4 rounded-xl bg-purple-500/10 border border-purple-500/25 text-xs space-y-2">
-            <p className="text-gray-200">{aiSummary.summary}</p>
-            {aiSummary.highlights?.length > 0 && (
+            <p className="font-semibold text-gray-200">
+              Verified Review Insights ({aiSummary.total_reviews_analyzed} reviews analyzed)
+            </p>
+            {aiSummary.sentiment_highlights?.length > 0 && (
               <ul className="list-disc pl-5 text-purple-200 space-y-1">
-                {aiSummary.highlights.map((h) => (
+                {aiSummary.sentiment_highlights.map((h) => (
                   <li key={h}>{h}</li>
                 ))}
               </ul>
+            )}
+            {aiSummary.strengths_mentioned?.length > 0 && (
+              <p className="text-emerald-300">
+                Strengths: {aiSummary.strengths_mentioned.join(" • ")}
+              </p>
             )}
           </div>
         )}
@@ -369,21 +398,27 @@ function ProfileDetailContent() {
 
       {/* Direct Enquiry Modal */}
       {showEnquiryModal && (
-        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="enquiry-modal-title"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+        >
           <form
             onSubmit={handleSubmitEnquiry}
             className="w-full max-w-lg p-6 rounded-2xl bg-[#14151b] border border-white/15 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-white">Send Enquiry to {profile.display_name}</h2>
+              <h2 id="enquiry-modal-title" className="text-lg font-bold text-white">Send Enquiry to {profile.display_name}</h2>
               <button type="button" onClick={() => setShowEnquiryModal(false)} className="text-xs text-gray-400 hover:text-white">
                 Close
               </button>
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-gray-300">Category</label>
+              <label htmlFor="enq-category" className="text-xs font-semibold text-gray-300">Category</label>
               <select
+                id="enq-category"
                 required
                 value={enqCategoryId}
                 onChange={(e) => setEnqCategoryId(e.target.value)}
@@ -468,7 +503,7 @@ function ProfileDetailContent() {
             <button
               type="submit"
               disabled={submittingEnquiry}
-              className="w-full py-2.5 rounded-xl bg-[#FF5E1E] hover:bg-[#E04E15] disabled:opacity-50 text-white font-semibold text-xs"
+              className="w-full py-2.5 rounded-xl bg-[#C73D07] hover:bg-[#B83606] disabled:opacity-50 text-white font-semibold text-xs"
             >
               {submittingEnquiry ? "Sending Enquiry..." : "Submit Enquiry"}
             </button>

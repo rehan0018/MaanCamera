@@ -1,18 +1,9 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { api, UserProfile } from "@/lib/api";
 
-export interface AuthUser {
-  id: string;
-  email: string;
-  full_name: string;
-  role: "customer" | "professional" | "admin";
-  phone?: string | null;
-  email_verified?: boolean;
-  phone_verified?: boolean;
-  totp_enabled?: boolean;
-}
+export type AuthUser = UserProfile;
 
 interface AuthContextValue {
   user: AuthUser | null;

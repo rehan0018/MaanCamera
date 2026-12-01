@@ -3,9 +3,11 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import case, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.bookings.models import Booking
+from app.modules.portfolios.models import Portfolio, Project
 from app.modules.professionals.models import Category, ProfessionalProfile, Service
 from app.modules.search.schemas import (
     ComparisonMatrix,
@@ -56,6 +58,38 @@ class SearchService:
             )
             query = query.where(ProfessionalProfile.id.in_(cat_subq))
 
+        # Keyword search across profile fields and published portfolios
+        q_term = (params.q or "").strip().lower()
+        if q_term:
+            q_like = f"%{q_term}%"
+            proj_match_subq = (
+                select(Portfolio.professional_id)
+                .join(Project, Project.portfolio_id == Portfolio.id)
+                .where(
+                    Project.publication_status == "published",
+                    or_(
+                        func.lower(Project.title).like(q_like),
+                        func.lower(Project.style).like(q_like),
+                    ),
+                )
+            )
+            query = query.where(
+                or_(
+                    func.lower(ProfessionalProfile.display_name).like(q_like),
+                    func.lower(ProfessionalProfile.headline).like(q_like),
+                    func.lower(ProfessionalProfile.biography).like(q_like),
+                    ProfessionalProfile.id.in_(proj_match_subq),
+                )
+            )
+
+        # Calendar availability filter: exclude professionals with active bookings on shoot_date
+        if params.shoot_date is not None:
+            busy_subq = select(Booking.professional_id).where(
+                Booking.shoot_date == params.shoot_date,
+                Booking.booking_status.in_(("confirmed", "in_progress")),
+            )
+            query = query.where(~ProfessionalProfile.id.in_(busy_subq))
+
         # Style keyword filter across headline and bio
         if params.style:
             style_term = f"%{params.style.strip().lower()}%"
@@ -77,14 +111,26 @@ class SearchService:
         total_res = await db.execute(count_query)
         total = total_res.scalar() or 0
 
-        # Weighted ranking: balances verified rating & review count with recent registrations
-        # Bayesian average: (avg_rating * total_reviews + 4.0 * 2) / (total_reviews + 2)
+        # Composite ranking: exact keyword match boost + verification + Bayesian review average
         bayesian_rank = (
             ProfessionalProfile.avg_rating * ProfessionalProfile.total_reviews + 8.0
         ) / (ProfessionalProfile.total_reviews + 2)
+        verified_boost = case(
+            (ProfessionalProfile.verification_status == "verified", 0.35),
+            else_=0.0,
+        )
+        name_boost = (
+            case(
+                (func.lower(ProfessionalProfile.display_name).like(f"%{q_term}%"), 1.0),
+                else_=0.0,
+            )
+            if q_term
+            else 0.0
+        )
 
         query = query.order_by(
-            desc(bayesian_rank),
+            desc(bayesian_rank + verified_boost + name_boost),
+            desc(ProfessionalProfile.completed_bookings_count),
             desc(ProfessionalProfile.created_at),
         )
 

@@ -1,0 +1,28 @@
+site_name: MaanCamera Engineering Documentation
+site_description: Architecture, Product, AI Ranking, Security, and Operations documentation for MaanCamera.
+repo_url: https://github.com/rehan0018/MaanCamera
+docs_dir: docs
+theme:
+  name: readthedocs
+
+nav:
+  - Home: 01_PRODUCT/PRODUCT_VISION.md
+  - Product:
+      - Product Vision: 01_PRODUCT/PRODUCT_VISION.md
+      - Product Requirements (PRD): 01_PRODUCT/PRD.md
+      - Launch Readiness Status: 01_PRODUCT/READINESS_STATUS.md
+  - Architecture:
+      - High-Level Design (HLD): 02_ARCHITECTURE/HLD.md
+      - Low-Level Design (LLD): 02_ARCHITECTURE/LLD.md
+      - Operations Runbook: 02_ARCHITECTURE/OPERATIONS_RUNBOOK.md
+      - ADRs:
+          - ADR-001 PostgreSQL Primary Database: 02_ARCHITECTURE/ARCHITECTURE_DECISIONS/ADR-001-postgresql-primary-database.md
+          - ADR-002 Modular Monolith FastAPI: 02_ARCHITECTURE/ARCHITECTURE_DECISIONS/ADR-002-modular-monolith-fastapi.md
+          - ADR-003 Valkey & SeaweedFS Storage: 02_ARCHITECTURE/ARCHITECTURE_DECISIONS/ADR-003-valkey-and-seaweedfs-storage.md
+          - ADR-004 Ollama Local AI Runtime: 02_ARCHITECTURE/ARCHITECTURE_DECISIONS/ADR-004-ollama-local-ai-runtime.md
+  - AI Engineering:
+      - Recommendation Engine: 03_AI_ENGINEERING/RECOMMENDATION_ENGINE.md
+  - SaaS & Tenancy:
+      - Multi-Tenancy Architecture: 04_SAAS/MULTI_TENANCY.md
+  - Compliance & Privacy:
+      - DPDPA 2023 & Privacy: 08_COMPLIANCE/PRIVACY.md

@@ -1,6 +1,6 @@
 /**
  * MaanCamera Frontend API Client
- * Wraps REST endpoints with generated OpenAPI schema types, cookie credentials, and CSRF protection.
+ * Strongly typed wrappers backed by generated OpenAPI request schemas, cookie credentials, and CSRF protection.
  */
 
 import type { components, paths } from "./api.generated";
@@ -36,6 +36,48 @@ export class ApiClientError extends Error {
   }
 }
 
+export function getErrorMessage(err: unknown, fallback = "Unexpected request error."): string {
+  if (err instanceof ApiClientError || err instanceof Error) {
+    return err.message || fallback;
+  }
+  if (typeof err === "object" && err !== null && "message" in err && typeof (err as { message: unknown }).message === "string") {
+    return (err as { message: string }).message || fallback;
+  }
+  return fallback;
+}
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  phone?: string | null;
+  full_name: string;
+  role: "customer" | "professional" | "admin";
+  avatar_url?: string | null;
+  status?: string;
+  is_superuser?: boolean;
+  email_verified_at?: string | null;
+  phone_verified_at?: string | null;
+  email_verified?: boolean;
+  phone_verified?: boolean;
+  totp_enabled?: boolean;
+  terms_version?: string | null;
+  privacy_version?: string | null;
+  created_at?: string;
+}
+
+export interface AuthResultData {
+  user?: UserProfile;
+  csrf_token?: string;
+}
+
+export interface MessageResult {
+  message?: string;
+  deleted?: boolean;
+  revoked?: boolean;
+  enabled?: boolean;
+  disabled?: boolean;
+}
+
 export interface UserSessionItem {
   id: string;
   user_agent: string | null;
@@ -53,6 +95,398 @@ export interface ConsentRecordItem {
   policy_version: string;
   granted: boolean;
   recorded_at: string;
+}
+
+export interface CategoryItem {
+  id: string;
+  name: string;
+  slug: string;
+  description?: string | null;
+  icon_name?: string | null;
+}
+
+export interface SearchCandidate {
+  id: string;
+  display_name: string;
+  slug: string;
+  headline?: string | null;
+  profile_image?: string | null;
+  cover_image?: string | null;
+  base_city: string;
+  state: string;
+  years_experience: number;
+  avg_rating: number;
+  total_reviews: number;
+  starting_price_minor?: number | null;
+  verification_status: string;
+  match_score?: number | null;
+  match_explanation?: string | null;
+}
+
+export interface SearchProfessionalsResult {
+  total_results: number;
+  page: number;
+  limit: number;
+  results: SearchCandidate[];
+}
+
+export interface ComparedPro {
+  id: string;
+  display_name: string;
+  slug: string;
+  headline?: string | null;
+  profile_image?: string | null;
+  base_city: string;
+  years_experience: number;
+  avg_rating: number;
+  total_reviews: number;
+  verification_status: string;
+  travel_available: boolean;
+  services: string[];
+}
+
+export interface CompareResult {
+  professionals: ComparedPro[];
+  feature_matrix: Record<string, Array<string | number | boolean>>;
+}
+
+export interface AiRecommendationItem {
+  professional_id: string;
+  display_name: string;
+  slug: string;
+  headline?: string | null;
+  profile_image?: string | null;
+  base_city: string;
+  state?: string;
+  years_experience?: number;
+  avg_rating: number;
+  total_reviews: number;
+  starting_price_minor: number;
+  verification_status: string;
+  relevance_score: number;
+  ranking_position: number;
+  match_explanation: string;
+  relevant_projects: string[];
+}
+
+export interface AiSearchResult {
+  session_id: string;
+  query: string;
+  extracted_requirements: Record<string, unknown>;
+  total_matches: number;
+  recommendations: AiRecommendationItem[];
+}
+
+export interface ReviewSummaryResult {
+  professional_id: string;
+  total_reviews_analyzed: number;
+  sentiment_highlights: string[];
+  strengths_mentioned: string[];
+  areas_for_alignment: string[];
+}
+
+export interface ServicePackageItem {
+  id: string;
+  package_name: string;
+  description?: string | null;
+  price_minor: number;
+  currency_code: string;
+  estimated_duration?: string | null;
+  deliverables: string[];
+  is_popular: boolean;
+}
+
+export interface ServiceItem {
+  id: string;
+  category_id: string;
+  name: string;
+  description?: string | null;
+  pricing_type: string;
+  starting_price_minor: number;
+  currency_code: string;
+  packages?: ServicePackageItem[];
+}
+
+export interface EquipmentItem {
+  id: string;
+  equipment_type: string;
+  brand: string;
+  model: string;
+  is_primary: boolean;
+}
+
+export interface SkillItem {
+  id: string;
+  skill_name: string;
+  proficiency_level: string;
+  years_experience: number;
+  is_primary: boolean;
+}
+
+export interface ProfessionalDetail {
+  id: string;
+  owner_user_id: string;
+  display_name: string;
+  slug: string;
+  headline?: string | null;
+  biography?: string | null;
+  profile_image?: string | null;
+  cover_image?: string | null;
+  professional_type: string;
+  years_experience: number;
+  base_city: string;
+  state: string;
+  country_code: string;
+  service_radius_km: number;
+  travel_available: boolean;
+  verification_status: string;
+  profile_visibility: string;
+  onboarding_completed: boolean;
+  avg_rating: number;
+  total_reviews: number;
+  completed_bookings_count: number;
+  skills: SkillItem[];
+  equipment_list: EquipmentItem[];
+  services: ServiceItem[];
+}
+
+export interface MediaAssetItem {
+  id: string;
+  storage_key: string;
+  public_url?: string | null;
+  visibility: string;
+  media_type: string;
+  mime_type: string;
+  file_size_bytes: number;
+  width?: number | null;
+  height?: number | null;
+  processing_status: string;
+  display_order: number;
+}
+
+export interface MediaReadUrlResult {
+  asset_id: string;
+  url: string;
+  visibility: string;
+  expires_in_seconds?: number | null;
+}
+
+export interface PortfolioItem {
+  id: string;
+  professional_id: string;
+  title: string;
+  description?: string | null;
+  visibility: string;
+}
+
+export interface ProjectItem {
+  id: string;
+  portfolio_id: string;
+  category_id: string;
+  title: string;
+  slug: string;
+  style?: string | null;
+  location?: string | null;
+  project_date?: string | null;
+  description?: string | null;
+  cover_asset_id?: string | null;
+  cover_url?: string | null;
+  publication_status: string;
+  tags: string[];
+  media_assets: MediaAssetItem[];
+}
+
+export interface UploadUrlResult {
+  upload_url: string;
+  storage_key: string;
+  public_url?: string | null;
+  bucket: string;
+  expires_in_seconds: number;
+  max_content_length_bytes: number;
+}
+
+export interface VerificationRequestItem {
+  id: string;
+  professional_id: string;
+  document_type: string;
+  document_storage_key: string;
+  status: string;
+  notes?: string | null;
+  reviewed_at?: string | null;
+  created_at: string;
+}
+
+export interface EnquiryItem {
+  id: string;
+  customer_id: string;
+  category_id: string;
+  category_name?: string | null;
+  customer_name?: string | null;
+  quotations_count?: number;
+  title: string;
+  description: string;
+  shoot_date?: string | null;
+  duration_days: number;
+  location: string;
+  city: string;
+  budget_min_minor?: number | null;
+  budget_max_minor?: number | null;
+  currency_code: string;
+  status: string;
+  created_at: string;
+}
+
+export interface QuotationItem {
+  id: string;
+  enquiry_id: string;
+  professional_id: string;
+  professional_name?: string | null;
+  enquiry_title?: string | null;
+  version_number: number;
+  total_amount_minor: number;
+  currency_code: string;
+  advance_amount_minor: number;
+  scope_of_work: string;
+  deliverables?: unknown;
+  terms?: string | null;
+  valid_until?: string | null;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BookingItem {
+  id: string;
+  enquiry_id?: string | null;
+  quotation_id?: string | null;
+  customer_id: string;
+  professional_id: string;
+  professional_name?: string | null;
+  customer_name?: string | null;
+  shoot_date: string;
+  location: string;
+  agreed_amount_minor: number;
+  paid_amount_minor: number;
+  currency_code: string;
+  booking_status: string;
+  completion_status: string;
+  cancellation_reason?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AcceptQuotationResult {
+  quotation: QuotationItem;
+  booking: BookingItem;
+}
+
+export interface PaymentOrderResult {
+  payment_id: string;
+  booking_id: string;
+  provider: string;
+  provider_order_id: string;
+  provider_key_id?: string | null;
+  amount_minor: number;
+  currency_code: string;
+  client_secret?: string | null;
+  idempotent_replay?: boolean;
+}
+
+export interface PaymentItem {
+  id: string;
+  booking_id: string;
+  provider: string;
+  provider_order_id?: string | null;
+  provider_payment_id?: string | null;
+  amount_minor: number;
+  currency_code: string;
+  payment_status: string;
+  payment_type: string;
+  verified_at?: string | null;
+  created_at: string;
+}
+
+export interface RefundItem {
+  id: string;
+  payment_id: string;
+  amount_minor: number;
+  currency_code: string;
+  reason: string;
+  status: string;
+  provider_refund_id?: string | null;
+  created_at: string;
+}
+
+export interface PaymentLedgerEntryItem {
+  id: string;
+  booking_id: string;
+  payment_id?: string | null;
+  refund_id?: string | null;
+  entry_type: string;
+  direction: string;
+  amount_minor: number;
+  currency_code: string;
+  notes?: string | null;
+  created_at: string;
+}
+
+export interface BookingPaymentSummary {
+  booking_id: string;
+  agreed_amount_minor: number;
+  paid_amount_minor: number;
+  remaining_amount_minor: number;
+  payments: PaymentItem[];
+  refunds: RefundItem[];
+  ledger_entries: PaymentLedgerEntryItem[];
+}
+
+export interface ReviewItem {
+  id: string;
+  booking_id: string;
+  customer_id: string;
+  professional_id: string;
+  overall_rating: number;
+  work_quality_rating: number;
+  communication_rating: number;
+  punctuality_rating: number;
+  value_rating: number;
+  review_text: string;
+  moderation_status: string;
+  created_at: string;
+}
+
+export interface AdminVerificationItem {
+  id: string;
+  professional_id: string;
+  professional_name: string;
+  base_city: string;
+  professional_type: string;
+  document_type: string;
+  document_storage_key: string;
+  document_access_url?: string | null;
+  status: string;
+  notes?: string | null;
+  created_at: string;
+  reviewed_at?: string | null;
+}
+
+export interface AdminReportItem {
+  id: string;
+  reporter_user_id: string;
+  reporter_name?: string | null;
+  content_type: string;
+  content_id: string;
+  reason: string;
+  details?: string | null;
+  status: string;
+  created_at: string;
+}
+
+export interface ReconcileResult {
+  checked: number;
+  reconciled_captured: number;
+  reconciled_failed: number;
+  details: Array<Record<string, string>>;
 }
 
 function getCookie(name: string): string | null {
@@ -87,7 +521,7 @@ async function ensureCsrfToken(): Promise<string | null> {
       return cookieToken;
     }
     if (res.ok) {
-      const payload = await res.json().catch(() => null);
+      const payload = (await res.json().catch(() => null)) as { data?: { csrf_token?: string } } | null;
       return payload?.data?.csrf_token ?? null;
     }
   } catch {
@@ -122,7 +556,9 @@ export async function apiFetch<T>(
   });
 
   if (!response.ok) {
-    const errorBody = await response.json().catch(() => ({}));
+    const errorBody = (await response.json().catch(() => ({}))) as {
+      error?: { message?: string; code?: string };
+    };
     throw new ApiClientError(
       errorBody?.error?.message || `API error: ${response.statusText}`,
       response.status,
@@ -130,7 +566,7 @@ export async function apiFetch<T>(
     );
   }
 
-  return response.json();
+  return response.json() as Promise<ApiResponse<T>>;
 }
 
 export async function computeFileSha256(file: File): Promise<string> {
@@ -159,7 +595,7 @@ export const api = {
   // Authentication & Account Security
   getCsrf: () => apiFetch<{ csrf_token: string }>("/auth/csrf"),
   login: (data: ApiSchemas["UserLoginRequest"]) =>
-    apiFetch<any>("/auth/login", { method: "POST", body: JSON.stringify(data) }),
+    apiFetch<AuthResultData>("/auth/login", { method: "POST", body: JSON.stringify(data) }),
   register: (
     data: Omit<ApiSchemas["UserRegisterRequest"], "role" | "accept_terms" | "accept_privacy" | "marketing_opt_in"> & {
       role?: ApiSchemas["UserRegisterRequest"]["role"];
@@ -168,7 +604,7 @@ export const api = {
       marketing_opt_in?: boolean;
     }
   ) =>
-    apiFetch<any>("/auth/register", {
+    apiFetch<UserProfile>("/auth/register", {
       method: "POST",
       body: JSON.stringify({
         ...data,
@@ -178,71 +614,81 @@ export const api = {
         marketing_opt_in: data.marketing_opt_in ?? false,
       } satisfies ApiSchemas["UserRegisterRequest"]),
     }),
-  refreshSession: () => apiFetch<any>("/auth/refresh", { method: "POST" }),
-  logout: () => apiFetch<any>("/auth/logout", { method: "POST" }),
-  requestEmailVerification: () => apiFetch<any>("/auth/verify-email/request", { method: "POST" }),
+  refreshSession: () => apiFetch<AuthResultData>("/auth/refresh", { method: "POST" }),
+  logout: () => apiFetch<MessageResult>("/auth/logout", { method: "POST" }),
+  requestEmailVerification: () => apiFetch<MessageResult>("/auth/verify-email/request", { method: "POST" }),
   confirmEmailVerification: (data: ApiSchemas["EmailVerifyConfirmRequest"]) =>
-    apiFetch<any>("/auth/verify-email/confirm", { method: "POST", body: JSON.stringify(data) }),
+    apiFetch<UserProfile>("/auth/verify-email/confirm", { method: "POST", body: JSON.stringify(data) }),
   requestPhoneOtp: (data: ApiSchemas["PhoneOtpRequest"]) =>
-    apiFetch<any>("/auth/verify-phone/request", { method: "POST", body: JSON.stringify(data) }),
+    apiFetch<MessageResult>("/auth/verify-phone/request", { method: "POST", body: JSON.stringify(data) }),
   confirmPhoneOtp: (data: ApiSchemas["PhoneOtpConfirmRequest"]) =>
-    apiFetch<any>("/auth/verify-phone/confirm", { method: "POST", body: JSON.stringify(data) }),
+    apiFetch<UserProfile>("/auth/verify-phone/confirm", { method: "POST", body: JSON.stringify(data) }),
   requestPasswordReset: (data: ApiSchemas["PasswordResetRequest"]) =>
-    apiFetch<any>("/auth/password-reset/request", { method: "POST", body: JSON.stringify(data) }),
+    apiFetch<MessageResult>("/auth/password-reset/request", { method: "POST", body: JSON.stringify(data) }),
   confirmPasswordReset: (data: ApiSchemas["PasswordResetConfirmRequest"]) =>
-    apiFetch<any>("/auth/password-reset/confirm", { method: "POST", body: JSON.stringify(data) }),
+    apiFetch<MessageResult>("/auth/password-reset/confirm", { method: "POST", body: JSON.stringify(data) }),
   listSessions: () => apiFetch<UserSessionItem[]>("/auth/sessions"),
   revokeSession: (sessionId: string) =>
-    apiFetch<any>(`/auth/sessions/${sessionId}`, { method: "DELETE" }),
+    apiFetch<MessageResult>(`/auth/sessions/${sessionId}`, { method: "DELETE" }),
   setupTotp: () => apiFetch<{ secret: string; otpauth_uri: string }>("/auth/totp/setup", { method: "POST" }),
   enableTotp: (data: ApiSchemas["TotpCodeRequest"]) =>
-    apiFetch<any>("/auth/totp/enable", { method: "POST", body: JSON.stringify(data) }),
+    apiFetch<MessageResult>("/auth/totp/enable", { method: "POST", body: JSON.stringify(data) }),
   disableTotp: (data: ApiSchemas["TotpCodeRequest"]) =>
-    apiFetch<any>("/auth/totp/disable", { method: "POST", body: JSON.stringify(data) }),
-  getCurrentUser: () => apiFetch<any>("/users/me"),
+    apiFetch<MessageResult>("/auth/totp/disable", { method: "POST", body: JSON.stringify(data) }),
+  getCurrentUser: () => apiFetch<UserProfile>("/users/me"),
   getMyConsents: () => apiFetch<ConsentRecordItem[]>("/users/me/consents"),
   exportMyData: () => apiFetch<Record<string, unknown>>("/users/me/export"),
   deleteMyAccount: (data: ApiSchemas["DeleteAccountRequest"]) =>
-    apiFetch<any>("/users/me", { method: "DELETE", body: JSON.stringify(data) }),
+    apiFetch<MessageResult>("/users/me", { method: "DELETE", body: JSON.stringify(data) }),
 
   // Discovery & Search
-  getCategories: () => apiFetch<any[]>("/categories"),
-  searchProfessionals: (params: { category_slug?: string; city?: string; verified_only?: boolean; page?: number; limit?: number }) => {
+  getCategories: () => apiFetch<CategoryItem[]>("/categories"),
+  searchProfessionals: (params: {
+    q?: string;
+    category_slug?: string;
+    city?: string;
+    shoot_date?: string;
+    verified_only?: boolean;
+    page?: number;
+    limit?: number;
+  }) => {
     const query = new URLSearchParams();
+    if (params.q) query.set("q", params.q);
     if (params.category_slug) query.set("category_slug", params.category_slug);
     if (params.city) query.set("city", params.city);
+    if (params.shoot_date) query.set("shoot_date", params.shoot_date);
     if (params.verified_only) query.set("verified_only", "true");
     if (params.page) query.set("page", params.page.toString());
     if (params.limit) query.set("limit", params.limit.toString());
     const qs = query.toString();
-    return apiFetch<any>(qs ? `/search/professionals?${qs}` : "/search/professionals");
+    return apiFetch<SearchProfessionalsResult>(qs ? `/search/professionals?${qs}` : "/search/professionals");
   },
   compareProfessionals: (professionalIds: string[]) =>
-    apiFetch<any>("/search/compare", {
+    apiFetch<CompareResult>("/search/compare", {
       method: "POST",
       body: JSON.stringify({ professional_ids: professionalIds } satisfies ApiSchemas["CompareRequest"]),
     }),
   aiSearch: (query: string) =>
-    apiFetch<any>("/search/ai", {
+    apiFetch<AiSearchResult>("/search/ai", {
       method: "POST",
       body: JSON.stringify({ query } satisfies ApiSchemas["NaturalLanguageSearchRequest"]),
     }),
   summarizeReviews: (professionalId: string) =>
-    apiFetch<any>("/ai/reviews/summarize", {
+    apiFetch<ReviewSummaryResult>("/ai/reviews/summarize", {
       method: "POST",
       body: JSON.stringify({ professional_id: professionalId } satisfies ApiSchemas["ReviewSummaryRequest"]),
     }),
 
   // Professionals & Portfolios
-  getProfessional: (id: string) => apiFetch<any>(`/professionals/${id}`),
-  getProfessionalReviews: (id: string) => apiFetch<any[]>(`/professionals/${id}/reviews`),
-  getProfessionalPortfolios: (id: string) => apiFetch<any[]>(`/professionals/${id}/portfolios`),
-  getMyProfile: () => apiFetch<any>("/professionals/me"),
+  getProfessional: (id: string) => apiFetch<ProfessionalDetail>(`/professionals/${id}`),
+  getProfessionalReviews: (id: string) => apiFetch<ReviewItem[]>(`/professionals/${id}/reviews`),
+  getProfessionalPortfolios: (id: string) => apiFetch<PortfolioItem[]>(`/professionals/${id}/portfolios`),
+  getMyProfile: () => apiFetch<ProfessionalDetail | null>("/professionals/me"),
   createProfessionalProfile: (
     data: Omit<ApiSchemas["ProfileCreateRequest"], "professional_type" | "years_experience" | "service_radius_km" | "travel_available"> &
       Partial<Pick<ApiSchemas["ProfileCreateRequest"], "professional_type" | "years_experience" | "service_radius_km" | "travel_available">>
   ) =>
-    apiFetch<any>("/professionals", {
+    apiFetch<ProfessionalDetail>("/professionals", {
       method: "POST",
       body: JSON.stringify({
         ...data,
@@ -253,12 +699,12 @@ export const api = {
       } satisfies ApiSchemas["ProfileCreateRequest"]),
     }),
   updateMyProfile: (data: ApiSchemas["ProfileUpdateRequest"]) =>
-    apiFetch<any>("/professionals/me", { method: "PATCH", body: JSON.stringify(data) }),
+    apiFetch<ProfessionalDetail>("/professionals/me", { method: "PATCH", body: JSON.stringify(data) }),
   createMyService: (
     data: Omit<ApiSchemas["ServiceCreateRequest"], "pricing_type" | "starting_price_minor" | "currency_code"> &
       Partial<Pick<ApiSchemas["ServiceCreateRequest"], "pricing_type" | "starting_price_minor" | "currency_code">>
   ) =>
-    apiFetch<any>("/professionals/me/services", {
+    apiFetch<ServiceItem>("/professionals/me/services", {
       method: "POST",
       body: JSON.stringify({
         ...data,
@@ -267,17 +713,17 @@ export const api = {
         currency_code: data.currency_code ?? "INR",
       } satisfies ApiSchemas["ServiceCreateRequest"]),
     }),
-  listMyVerifications: () => apiFetch<any[]>("/professionals/me/verifications"),
+  listMyVerifications: () => apiFetch<VerificationRequestItem[]>("/professionals/me/verifications"),
   submitVerification: (data: ApiSchemas["VerificationSubmitRequest"]) =>
-    apiFetch<any>("/professionals/me/verifications", { method: "POST", body: JSON.stringify(data) }),
-  getMyPortfolios: () => apiFetch<any[]>("/portfolios/me"),
-  getPortfolioProjects: (portfolioId: string) => apiFetch<any[]>(`/portfolios/${portfolioId}/projects`),
-  getProject: (projectId: string) => apiFetch<any>(`/projects/${projectId}`),
+    apiFetch<VerificationRequestItem>("/professionals/me/verifications", { method: "POST", body: JSON.stringify(data) }),
+  getMyPortfolios: () => apiFetch<PortfolioItem[]>("/portfolios/me"),
+  getPortfolioProjects: (portfolioId: string) => apiFetch<ProjectItem[]>(`/portfolios/${portfolioId}/projects`),
+  getProject: (projectId: string) => apiFetch<ProjectItem>(`/projects/${projectId}`),
   createProject: (
     data: Omit<ApiSchemas["ProjectCreateRequest"], "tags" | "publication_status"> &
       Partial<Pick<ApiSchemas["ProjectCreateRequest"], "tags" | "publication_status">>
   ) =>
-    apiFetch<any>("/projects", {
+    apiFetch<ProjectItem>("/projects", {
       method: "POST",
       body: JSON.stringify({
         ...data,
@@ -286,13 +732,13 @@ export const api = {
       } satisfies ApiSchemas["ProjectCreateRequest"]),
     }),
   updateProject: (projectId: string, data: ApiSchemas["ProjectUpdateRequest"]) =>
-    apiFetch<any>(`/projects/${projectId}`, { method: "PATCH", body: JSON.stringify(data) }),
+    apiFetch<ProjectItem>(`/projects/${projectId}`, { method: "PATCH", body: JSON.stringify(data) }),
   deleteProject: (projectId: string) =>
-    apiFetch<any>(`/projects/${projectId}`, { method: "DELETE" }),
+    apiFetch<{ deleted: boolean; project_id: string }>(`/projects/${projectId}`, { method: "DELETE" }),
   getUploadUrl: (
     data: Omit<ApiSchemas["UploadUrlRequest"], "is_public"> & Partial<Pick<ApiSchemas["UploadUrlRequest"], "is_public">>
   ) =>
-    apiFetch<any>("/media/upload-url", {
+    apiFetch<UploadUrlResult>("/media/upload-url", {
       method: "POST",
       body: JSON.stringify({
         ...data,
@@ -303,23 +749,23 @@ export const api = {
     data: Omit<ApiSchemas["CompleteMediaUploadRequest"], "media_type"> &
       Partial<Pick<ApiSchemas["CompleteMediaUploadRequest"], "media_type">>
   ) =>
-    apiFetch<any>("/media/complete", {
+    apiFetch<MediaAssetItem>("/media/complete", {
       method: "POST",
       body: JSON.stringify({
         ...data,
         media_type: data.media_type ?? "image",
       } satisfies ApiSchemas["CompleteMediaUploadRequest"]),
     }),
-  getMediaAccessUrl: (assetId: string) => apiFetch<any>(`/media/${assetId}/url`),
+  getMediaAccessUrl: (assetId: string) => apiFetch<MediaReadUrlResult>(`/media/${assetId}/url`),
   deleteMediaAsset: (assetId: string) =>
-    apiFetch<any>(`/media/${assetId}`, { method: "DELETE" }),
+    apiFetch<{ deleted: boolean; asset_id: string }>(`/media/${assetId}`, { method: "DELETE" }),
 
   // Enquiries & Quotations
   createEnquiry: (
     data: Omit<ApiSchemas["EnquiryCreateRequest"], "duration_days" | "currency_code"> &
       Partial<Pick<ApiSchemas["EnquiryCreateRequest"], "duration_days" | "currency_code">>
   ) =>
-    apiFetch<any>("/enquiries", {
+    apiFetch<EnquiryItem>("/enquiries", {
       method: "POST",
       body: JSON.stringify({
         ...data,
@@ -327,15 +773,15 @@ export const api = {
         currency_code: data.currency_code ?? "INR",
       } satisfies ApiSchemas["EnquiryCreateRequest"]),
     }),
-  getMyEnquiries: () => apiFetch<any[]>("/enquiries/me"),
-  getEnquiry: (id: string) => apiFetch<any>(`/enquiries/${id}`),
-  getEnquiryQuotations: (enquiryId: string) => apiFetch<any[]>(`/enquiries/${enquiryId}/quotations`),
-  getMyQuotations: () => apiFetch<any[]>("/quotations/me"),
+  getMyEnquiries: () => apiFetch<EnquiryItem[]>("/enquiries/me"),
+  getEnquiry: (id: string) => apiFetch<EnquiryItem>(`/enquiries/${id}`),
+  getEnquiryQuotations: (enquiryId: string) => apiFetch<QuotationItem[]>(`/enquiries/${enquiryId}/quotations`),
+  getMyQuotations: () => apiFetch<QuotationItem[]>("/quotations/me"),
   createQuotation: (
     data: Omit<ApiSchemas["QuotationCreateRequest"], "currency_code" | "advance_amount_minor"> &
       Partial<Pick<ApiSchemas["QuotationCreateRequest"], "currency_code" | "advance_amount_minor">>
   ) =>
-    apiFetch<any>("/quotations", {
+    apiFetch<QuotationItem>("/quotations", {
       method: "POST",
       body: JSON.stringify({
         ...data,
@@ -348,7 +794,7 @@ export const api = {
     data: Omit<ApiSchemas["QuotationRevisionRequest"], "advance_amount_minor"> &
       Partial<Pick<ApiSchemas["QuotationRevisionRequest"], "advance_amount_minor">>
   ) =>
-    apiFetch<any>(`/quotations/${quotationId}/revisions`, {
+    apiFetch<QuotationItem>(`/quotations/${quotationId}/revisions`, {
       method: "POST",
       body: JSON.stringify({
         ...data,
@@ -356,22 +802,22 @@ export const api = {
       } satisfies ApiSchemas["QuotationRevisionRequest"]),
     }),
   acceptQuotation: (quotationId: string) =>
-    apiFetch<any>(`/quotations/${quotationId}/accept`, { method: "POST" }),
+    apiFetch<AcceptQuotationResult>(`/quotations/${quotationId}/accept`, { method: "POST" }),
 
   // Bookings, Payments & Reviews
-  getMyBookings: () => apiFetch<any[]>("/bookings/me"),
-  getBooking: (bookingId: string) => apiFetch<any>(`/bookings/${bookingId}`),
+  getMyBookings: () => apiFetch<BookingItem[]>("/bookings/me"),
+  getBooking: (bookingId: string) => apiFetch<BookingItem>(`/bookings/${bookingId}`),
   updateBookingStatus: (bookingId: string, data: ApiSchemas["BookingStatusUpdate"]) =>
-    apiFetch<any>(`/bookings/${bookingId}/status`, { method: "PATCH", body: JSON.stringify(data) }),
+    apiFetch<BookingItem>(`/bookings/${bookingId}/status`, { method: "PATCH", body: JSON.stringify(data) }),
   completeBooking: (bookingId: string) =>
-    apiFetch<any>(`/bookings/${bookingId}/complete`, { method: "POST" }),
+    apiFetch<BookingItem>(`/bookings/${bookingId}/complete`, { method: "POST" }),
   cancelBooking: (bookingId: string, data: ApiSchemas["BookingCancelRequest"]) =>
-    apiFetch<any>(`/bookings/${bookingId}/cancel`, { method: "POST", body: JSON.stringify(data) }),
+    apiFetch<BookingItem>(`/bookings/${bookingId}/cancel`, { method: "POST", body: JSON.stringify(data) }),
   createPaymentOrder: (
     data: Omit<ApiSchemas["CreatePaymentOrderRequest"], "currency_code" | "payment_type"> &
       Partial<Pick<ApiSchemas["CreatePaymentOrderRequest"], "currency_code" | "payment_type">>
   ) =>
-    apiFetch<any>("/payments/create-order", {
+    apiFetch<PaymentOrderResult>("/payments/create-order", {
       method: "POST",
       body: JSON.stringify({
         ...data,
@@ -380,17 +826,20 @@ export const api = {
       } satisfies ApiSchemas["CreatePaymentOrderRequest"]),
     }),
   verifyPayment: (data: ApiSchemas["VerifyPaymentRequest"]) =>
-    apiFetch<any>("/payments/verify", { method: "POST", body: JSON.stringify(data) }),
+    apiFetch<PaymentItem>("/payments/verify", { method: "POST", body: JSON.stringify(data) }),
   mockCapturePayment: (paymentId: string) =>
-    apiFetch<any>(`/payments/${paymentId}/mock-capture`, { method: "POST" }),
+    apiFetch<PaymentItem>(`/payments/${paymentId}/mock-capture`, { method: "POST" }),
   getBookingPayments: (bookingId: string) =>
-    apiFetch<any>(`/payments/bookings/${bookingId}`),
+    apiFetch<BookingPaymentSummary>(`/payments/bookings/${bookingId}`),
   refundPayment: (paymentId: string, data: ApiSchemas["RefundRequest"]) =>
-    apiFetch<any>(`/payments/${paymentId}/refund`, { method: "POST", body: JSON.stringify(data) }),
+    apiFetch<RefundItem>(`/payments/${paymentId}/refund`, { method: "POST", body: JSON.stringify(data) }),
   submitReview: (bookingId: string, review: ApiSchemas["ReviewCreateRequest"]) =>
-    apiFetch<any>(`/bookings/${bookingId}/review`, { method: "POST", body: JSON.stringify(review) }),
+    apiFetch<ReviewItem>(`/bookings/${bookingId}/review`, { method: "POST", body: JSON.stringify(review) }),
   reportReview: (reviewId: string, data: ApiSchemas["ContentReportRequest"]) =>
-    apiFetch<any>(`/reviews/${reviewId}/report`, { method: "POST", body: JSON.stringify(data) }),
+    apiFetch<{ report_id: string; status: string }>(`/reviews/${reviewId}/report`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
 
   // Admin Moderation & Trust
   listModerationReviews: (params?: { moderation_status?: string; limit?: number }) => {
@@ -398,18 +847,21 @@ export const api = {
     if (params?.moderation_status) query.set("moderation_status", params.moderation_status);
     if (params?.limit) query.set("limit", params.limit.toString());
     const suffix = query.toString();
-    return apiFetch<any[]>(suffix ? `/admin/reviews?${suffix}` : "/admin/reviews");
+    return apiFetch<ReviewItem[]>(suffix ? `/admin/reviews?${suffix}` : "/admin/reviews");
   },
   moderateReview: (reviewId: string, data: ApiSchemas["ReviewModerationRequest"]) =>
-    apiFetch<any>(`/admin/reviews/${reviewId}/moderate`, { method: "POST", body: JSON.stringify(data) }),
+    apiFetch<ReviewItem>(`/admin/reviews/${reviewId}/moderate`, { method: "POST", body: JSON.stringify(data) }),
   listAdminVerifications: (verificationStatus = "pending") =>
-    apiFetch<any[]>(`/admin/verifications?verification_status=${encodeURIComponent(verificationStatus)}`),
+    apiFetch<AdminVerificationItem[]>(`/admin/verifications?verification_status=${encodeURIComponent(verificationStatus)}`),
   decideVerification: (verificationId: string, data: ApiSchemas["VerificationDecisionRequest"]) =>
-    apiFetch<any>(`/admin/verifications/${verificationId}/decision`, { method: "POST", body: JSON.stringify(data) }),
+    apiFetch<AdminVerificationItem>(`/admin/verifications/${verificationId}/decision`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
   listAdminReports: (reportStatus = "pending") =>
-    apiFetch<any[]>(`/admin/reports?report_status=${encodeURIComponent(reportStatus)}`),
+    apiFetch<AdminReportItem[]>(`/admin/reports?report_status=${encodeURIComponent(reportStatus)}`),
   resolveReport: (reportId: string, data: ApiSchemas["ReportResolutionRequest"]) =>
-    apiFetch<any>(`/admin/reports/${reportId}/resolve`, { method: "POST", body: JSON.stringify(data) }),
+    apiFetch<AdminReportItem>(`/admin/reports/${reportId}/resolve`, { method: "POST", body: JSON.stringify(data) }),
   reconcilePayments: (olderThanMinutes = 15) =>
-    apiFetch<any>(`/payments/admin/reconcile?older_than_minutes=${olderThanMinutes}`, { method: "POST" }),
+    apiFetch<ReconcileResult>(`/payments/admin/reconcile?older_than_minutes=${olderThanMinutes}`, { method: "POST" }),
 };

@@ -1,11 +1,16 @@
 """MaanCamera Modular Monolith FastAPI Application Entrypoint."""
 
+import contextlib
 import logging
 import time
+import traceback
 import uuid
+from collections import defaultdict
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from urllib.parse import urlparse
 
+import httpx
 from fastapi import FastAPI, Request, Response, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -58,11 +63,58 @@ app = FastAPI(
 app.state.limiter = limiter
 
 
-_METRICS = {
-    "requests_total": 0,
-    "errors_5xx_total": 0,
-    "duration_seconds_sum": 0.0,
-}
+_LATENCY_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1.0, 1.5, 2.5, 5.0)
+_requests_total: int = 0
+_errors_5xx_total: int = 0
+_duration_seconds_sum: float = 0.0
+_duration_count: int = 0
+_bucket_counts: dict[float, int] = {b: 0 for b in _LATENCY_BUCKETS}
+_route_requests: defaultdict[tuple[str, str, str], int] = defaultdict(int)
+
+
+def _prom_escape(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "")
+
+
+async def _report_error_to_sentry(request: Request, exc: Exception, req_id: str) -> None:
+    """Send structured exception event to Sentry/GlitchTip store endpoint when SENTRY_DSN is set."""
+    dsn = settings.SENTRY_DSN.strip()
+    if not dsn:
+        return
+    with contextlib.suppress(Exception):
+        parsed = urlparse(dsn)
+        key = parsed.username
+        project_id = parsed.path.strip("/").split("/")[-1]
+        if not parsed.scheme or not parsed.hostname or not key or not project_id:
+            return
+        port_part = f":{parsed.port}" if parsed.port else ""
+        base_path = "/".join(parsed.path.strip("/").split("/")[:-1])
+        prefix = f"/{base_path}" if base_path else ""
+        store_url = f"{parsed.scheme}://{parsed.hostname}{port_part}{prefix}/api/{project_id}/store/"
+        payload = {
+            "event_id": uuid.uuid4().hex,
+            "timestamp": datetime.now(UTC).isoformat(),
+            "platform": "python",
+            "level": "error",
+            "environment": settings.ENVIRONMENT,
+            "transaction": f"{request.method} {request.url.path}",
+            "tags": {"request_id": req_id},
+            "exception": {
+                "values": [
+                    {
+                        "type": type(exc).__name__,
+                        "value": str(exc)[:500],
+                    }
+                ]
+            },
+            "extra": {"traceback_tail": traceback.format_exc()[-1500:]},
+        }
+        headers = {
+            "X-Sentry-Auth": f"Sentry sentry_version=7, sentry_client=maancamera/1.0, sentry_key={key}",
+            "Content-Type": "application/json",
+        }
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            await client.post(store_url, json=payload, headers=headers)
 
 
 def _normalize_origin(raw: str) -> str:
@@ -123,11 +175,19 @@ async def security_and_request_context_middleware(request: Request, call_next):
 
     response = await call_next(request)
 
+    global _requests_total, _errors_5xx_total, _duration_seconds_sum, _duration_count
     elapsed_sec = time.perf_counter() - start_time
-    _METRICS["requests_total"] += 1
-    _METRICS["duration_seconds_sum"] += elapsed_sec
+    matched_route = request.scope.get("route")
+    route_path = getattr(matched_route, "path", request.url.path)
+    _requests_total += 1
+    _duration_count += 1
+    _duration_seconds_sum += elapsed_sec
+    for le in _LATENCY_BUCKETS:
+        if elapsed_sec <= le:
+            _bucket_counts[le] = _bucket_counts.get(le, 0) + 1
+    _route_requests[(request.method, str(route_path), str(response.status_code))] += 1
     if response.status_code >= 500:
-        _METRICS["errors_5xx_total"] += 1
+        _errors_5xx_total += 1
 
     process_time_ms = round(elapsed_sec * 1000, 2)
     response.headers["X-Request-ID"] = request_id
@@ -210,6 +270,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 async def unhandled_exception_handler(request: Request, exc: Exception):
     req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
     logger.exception(f"Unhandled server error [Request ID: {req_id}]: {exc}")
+    await _report_error_to_sentry(request, exc, req_id)
     return error_response(
         code="INTERNAL_SERVER_ERROR",
         message="An unexpected system error occurred. Please contact support.",
@@ -247,25 +308,39 @@ async def readiness_check():
 
 @app.get("/metrics", tags=["System"], include_in_schema=True)
 async def prometheus_metrics():
-    """Prometheus text-format metrics for internal monitoring (blocked externally by Caddy)."""
-    payload = "\n".join(
+    """Prometheus text-format counters and latency histograms (blocked externally by Caddy)."""
+    lines = [
+        "# HELP maancamera_up Service availability indicator",
+        "# TYPE maancamera_up gauge",
+        "maancamera_up 1",
+        "# HELP maancamera_http_requests_total Total HTTP requests handled by route and status",
+        "# TYPE maancamera_http_requests_total counter",
+    ]
+    for (method, path, status_code), count in sorted(_route_requests.items()):
+        lines.append(
+            f'maancamera_http_requests_total{{method="{_prom_escape(method)}",path="{_prom_escape(path)}",status="{_prom_escape(status_code)}"}} {int(count)}'
+        )
+    if not _route_requests:
+        lines.append('maancamera_http_requests_total{method="GET",path="/metrics",status="200"} 0')
+    lines.extend(
         [
-            "# HELP maancamera_up Service availability indicator",
-            "# TYPE maancamera_up gauge",
-            "maancamera_up 1",
-            "# HELP maancamera_http_requests_total Total HTTP requests handled",
-            "# TYPE maancamera_http_requests_total counter",
-            f"maancamera_http_requests_total {int(_METRICS['requests_total'])}",
+            "# HELP maancamera_http_requests_all_total Unlabelled aggregate HTTP requests handled",
+            "# TYPE maancamera_http_requests_all_total counter",
+            f"maancamera_http_requests_all_total {_requests_total}",
             "# HELP maancamera_http_errors_5xx_total Total 5xx responses",
             "# TYPE maancamera_http_errors_5xx_total counter",
-            f"maancamera_http_errors_5xx_total {int(_METRICS['errors_5xx_total'])}",
-            "# HELP maancamera_http_request_duration_seconds_sum Total HTTP latency seconds",
-            "# TYPE maancamera_http_request_duration_seconds_sum counter",
-            f"maancamera_http_request_duration_seconds_sum {_METRICS['duration_seconds_sum']:.6f}",
-            "",
+            f"maancamera_http_errors_5xx_total {_errors_5xx_total}",
+            "# HELP maancamera_http_request_duration_seconds HTTP request latency histogram",
+            "# TYPE maancamera_http_request_duration_seconds histogram",
         ]
     )
-    return Response(content=payload, media_type="text/plain; version=0.0.4")
+    for le in _LATENCY_BUCKETS:
+        lines.append(f'maancamera_http_request_duration_seconds_bucket{{le="{le}"}} {int(_bucket_counts.get(le, 0))}')
+    lines.append(f'maancamera_http_request_duration_seconds_bucket{{le="+Inf"}} {_duration_count}')
+    lines.append(f"maancamera_http_request_duration_seconds_sum {_duration_seconds_sum:.6f}")
+    lines.append(f"maancamera_http_request_duration_seconds_count {_duration_count}")
+    lines.append("")
+    return Response(content="\n".join(lines), media_type="text/plain; version=0.0.4")
 
 
 # ------------------------------------------------------------------------------

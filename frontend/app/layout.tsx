@@ -18,7 +18,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body className="min-h-screen flex flex-col bg-[#0d0e12] text-gray-100 antialiased selection:bg-[#FF5E1E] selection:text-white">
+      <body className="min-h-screen flex flex-col bg-[#0d0e12] text-gray-100 antialiased selection:bg-[#C73D07] selection:text-white">
         <AuthProvider>
           <ToastProvider>
             <Navbar />

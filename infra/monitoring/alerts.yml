@@ -19,13 +19,11 @@ groups:
           summary: "Elevated HTTP 5xx error rate on MaanCamera API"
           description: "More than 10 5xx responses observed within the last 5 minutes."
 
-      - alert: MaanCameraHighLatency
-        expr: >
-          (rate(maancamera_http_request_duration_seconds_sum[5m]) /
-           clamp_min(rate(maancamera_http_requests_total[5m]), 1)) > 1.5
+      - alert: MaanCameraHighP95Latency
+        expr: histogram_quantile(0.95, sum(rate(maancamera_http_request_duration_seconds_bucket[5m])) by (le)) > 1.5
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "Average API latency above 1.5s"
-          description: "Backend request duration average exceeded 1.5 seconds over 5 minutes."
+          summary: "HTTP p95 latency above 1.5s"
+          description: "95th percentile HTTP request duration exceeded 1.5 seconds over 5 minutes."

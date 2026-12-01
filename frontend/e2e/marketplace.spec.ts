@@ -26,6 +26,7 @@ test.describe("MaanCamera Live Marketplace E2E", () => {
 
     const uniqueTitle = `E2E Candid Shoot ${Date.now()}`;
     const uniqueReview = `Seamless E2E photography delivery ${Date.now()}`;
+    const targetShootDate = "2027-01-20";
 
     // 1. Customer signs in & discovers real studio on /search -> opens profile -> submits enquiry
     await page.goto("/login");
@@ -34,7 +35,7 @@ test.describe("MaanCamera Live Marketplace E2E", () => {
     await page.getByRole("button", { name: "Sign In to Account" }).click();
     await expect(page).toHaveURL(/\/customer\/dashboard/);
 
-    await page.goto("/search?city=Pune");
+    await page.goto("/search?city=Pune&q=Aura");
     await expect(page.getByRole("link", { name: "Aura Weddings" }).first()).toBeVisible();
     await page.getByRole("link", { name: "View Portfolio" }).first().click();
     await expect(page).toHaveURL(/\/professionals\//);
@@ -42,6 +43,7 @@ test.describe("MaanCamera Live Marketplace E2E", () => {
     await page.getByRole("button", { name: "Request Quotation" }).click();
     await page.getByPlaceholder("e.g. 2-Day Wedding Candid & Highlight Film").fill(uniqueTitle);
     await page.getByPlaceholder("e.g. Koregaon Park").fill("Baner, Pune");
+    await page.locator('form input[type="date"]').fill(targetShootDate);
     await page
       .getByPlaceholder("Share shoot timings, deliverables needed, and style preferences...")
       .fill("Full day wedding photography + color graded deliverables.");
@@ -49,6 +51,8 @@ test.describe("MaanCamera Live Marketplace E2E", () => {
     await expect(page).toHaveURL(/\/customer\/dashboard/);
 
     await page.getByRole("button", { name: "Sign Out" }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("link", { name: "Sign In" })).toBeVisible();
 
     // 2. Professional signs in & sends digital quotation
     await page.goto("/login");
@@ -69,6 +73,8 @@ test.describe("MaanCamera Live Marketplace E2E", () => {
     await expect(page.getByText("Digital quotation sent to customer.")).toBeVisible();
 
     await page.getByRole("button", { name: "Sign Out" }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("link", { name: "Sign In" })).toBeVisible();
 
     // 3. Customer accepts quotation, completes mock advance payment, marks shoot completed, and submits review
     await page.goto("/login");
@@ -98,8 +104,24 @@ test.describe("MaanCamera Live Marketplace E2E", () => {
     await expect(page.getByText("Dev mock payment captured cleanly!")).toBeVisible();
     await page.getByRole("button", { name: "Close" }).click();
 
-    await bookingCard.getByRole("button", { name: "Mark Completed" }).click();
-    await bookingCard.getByRole("button", { name: "Submit Verified Review" }).click();
+    // Confirmed booking excludes booked date from public search availability filter
+    await page.goto(`/search?city=Pune&shoot_date=${targetShootDate}`);
+    await expect(page.getByRole("heading", { name: "Find Creative Professionals" })).toBeVisible();
+    await expect(page.getByText("No matching professionals found")).toBeVisible();
+
+    await page.goto("/customer/dashboard");
+    const confirmedBookingCard = page
+      .locator("div")
+      .filter({ hasText: "Baner, Pune" })
+      .filter({ has: page.getByRole("button", { name: "Mark Completed" }) })
+      .last();
+    await confirmedBookingCard.getByRole("button", { name: "Mark Completed" }).click();
+    const completedBookingCard = page
+      .locator("div")
+      .filter({ hasText: "Baner, Pune" })
+      .filter({ has: page.getByRole("button", { name: "Submit Verified Review" }) })
+      .last();
+    await completedBookingCard.getByRole("button", { name: "Submit Verified Review" }).click();
     await page
       .getByPlaceholder("Share your honest experience about delivery quality, punctuality, and communication...")
       .fill(uniqueReview);
@@ -107,6 +129,8 @@ test.describe("MaanCamera Live Marketplace E2E", () => {
     await expect(page.getByText("Review submitted!")).toBeVisible();
 
     await page.getByRole("button", { name: "Sign Out" }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("link", { name: "Sign In" })).toBeVisible();
 
     // 4. Admin approves review cleanly in live moderation queue
     await page.goto("/login");

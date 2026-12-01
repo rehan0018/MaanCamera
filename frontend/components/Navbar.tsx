@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   Camera,
   Search,
@@ -19,7 +18,6 @@ import {
 import { useAuth } from "@/components/AuthProvider";
 
 export default function Navbar() {
-  const router = useRouter();
   const { user, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -33,7 +31,7 @@ export default function Navbar() {
   const handleLogout = async () => {
     await logout();
     setMobileOpen(false);
-    router.push("/");
+    window.location.assign("/");
   };
 
   return (
@@ -73,6 +71,7 @@ export default function Navbar() {
             <>
               <Link
                 href={dashboardHref}
+                prefetch={false}
                 className="flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-lg border border-white/15 hover:border-white/30 text-gray-200 hover:text-white transition-colors"
               >
                 <LayoutDashboard className="w-3.5 h-3.5 text-[#FF5E1E]" />
@@ -80,6 +79,7 @@ export default function Navbar() {
               </Link>
               <Link
                 href="/settings"
+                prefetch={false}
                 aria-label="Account Settings"
                 className="p-2 rounded-lg border border-white/10 hover:border-white/25 text-gray-300 hover:text-white transition-colors"
               >
@@ -105,7 +105,7 @@ export default function Navbar() {
               </Link>
               <Link
                 href="/login"
-                className="flex items-center gap-1.5 text-xs font-semibold px-4 py-2 rounded-lg bg-[#FF5E1E] hover:bg-[#E04E15] text-white shadow-md shadow-[#FF5E1E]/20 transition-all"
+                className="flex items-center gap-1.5 text-xs font-semibold px-4 py-2 rounded-lg bg-[#C73D07] hover:bg-[#B83606] text-white shadow-md shadow-[#FF5E1E]/20 transition-all"
               >
                 <User className="w-3.5 h-3.5" />
                 Sign In
@@ -141,13 +141,15 @@ export default function Navbar() {
               <>
                 <Link
                   href={dashboardHref}
+                  prefetch={false}
                   onClick={() => setMobileOpen(false)}
-                  className="px-3 py-2 rounded-lg bg-[#FF5E1E] text-white text-xs font-semibold text-center"
+                  className="px-3 py-2 rounded-lg bg-[#C73D07] text-white text-xs font-semibold text-center"
                 >
                   Open Dashboard ({user.full_name})
                 </Link>
                 <Link
                   href="/settings"
+                  prefetch={false}
                   onClick={() => setMobileOpen(false)}
                   className="px-3 py-2 rounded-lg border border-white/15 text-xs font-semibold text-center text-gray-200"
                 >
@@ -166,7 +168,7 @@ export default function Navbar() {
                 <Link
                   href="/login"
                   onClick={() => setMobileOpen(false)}
-                  className="px-3 py-2 rounded-lg bg-[#FF5E1E] text-white text-xs font-semibold text-center"
+                  className="px-3 py-2 rounded-lg bg-[#C73D07] text-white text-xs font-semibold text-center"
                 >
                   Sign In
                 </Link>

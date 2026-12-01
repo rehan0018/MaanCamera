@@ -22,7 +22,7 @@ MaanCamera is built strictly upon **free and open-source software (FOSS)** with 
 
 | Layer | Open-Source Technology | License | Replacement for Proprietary Equivalent |
 | :--- | :--- | :--- | :--- |
-| **Frontend** | React 18 / Next.js 14 / TypeScript / Tailwind | MIT / Apache-2.0 | Paid UI kits |
+| **Frontend** | React 18 / Next.js 15 / TypeScript / Tailwind | MIT / Apache-2.0 | Paid UI kits |
 | **Backend API** | Python 3.11 / FastAPI / Uvicorn / SQLAlchemy | MIT / BSD | Proprietary SaaS backends |
 | **Relational Database** | PostgreSQL 16 | PostgreSQL License | AWS RDS / Supabase paid tiers |
 | **Vector Database** | pgvector extension | PostgreSQL License | Pinecone managed vector DB |
@@ -79,28 +79,30 @@ MaanCamera/
 │   ├── pyproject.toml
 │   └── uv.lock
 ├── frontend/
-│   ├── app/                     # Next.js 14 App Router pages (Public, Search, Dashboards)
+│   ├── app/                     # Next.js 15 App Router pages (Public, Search, Dashboards)
 │   ├── components/              # Navbar, Footer, Professional Cards
+│   ├── middleware.ts            # Edge route protection for authenticated dashboards & settings
 │   ├── lib/api.generated.ts     # Generated TypeScript OpenAPI types
-│   ├── lib/api.ts               # Typed frontend REST client with automatic CSRF handling
+│   ├── lib/api.ts               # Strongly typed frontend REST client with automatic CSRF handling
 │   ├── Dockerfile
 │   ├── pnpm-lock.yaml
 │   ├── tailwind.config.ts
 │   └── package.json
 ├── docs/                        # Complete 9-part architecture & engineering documentation
-│   ├── 01_PRODUCT/              # Vision, PRD, Roadmap
-│   ├── 02_ARCHITECTURE/         # HLD, LLD, Database design, ADRs
+│   ├── 01_PRODUCT/              # Vision, PRD, Readiness Status
+│   ├── 02_ARCHITECTURE/         # HLD, LLD, Operations Runbook, ADRs
 │   ├── 03_AI_ENGINEERING/       # Recommendation engine, safety, model selection
 │   ├── 04_SAAS/                 # Multi-tenancy, billing, subscriptions
 │   └── 08_COMPLIANCE/           # India DPDPA 2023, copyright, privacy
+├── mkdocs.yml                   # MkDocs site configuration indexing docs/
 ├── infra/
 │   ├── caddy/Caddyfile          # Production HTTPS reverse proxy routing /api/* & frontend
-│   ├── monitoring/              # Prometheus scrape & alert rules (/metrics internal only)
+│   ├── monitoring/              # Prometheus scrape, P95 latency alerts, Loki & Grafana configs
 │   └── scripts/                 # PostgreSQL pg_dump backup & isolated restore verification drill
 ├── .env.example                 # Comprehensive environment variable blueprint
 ├── docker-compose.yml           # Full local multi-container orchestration stack
 ├── docker-compose.dev.yml       # Local development overrides
-├── docker-compose.prod.yml      # Hardened production stack (Caddy TLS edge, internal data tier)
+├── docker-compose.prod.yml      # Hardened production stack (Caddy edge, celery_beat, db_backup, monitoring)
 ├── LICENSE                      # MIT License
 ├── LICENSE_POLICY.md            # Free & Open Source engineering governance
 ├── DEPENDENCY_ALLOWLIST.md      # Approved license criteria
