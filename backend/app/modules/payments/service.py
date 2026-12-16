@@ -52,6 +52,40 @@ def _normalize_utc(dt: datetime) -> datetime:
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
 
 
+def _safe_hmac_compare(signature: str | None, expected: str) -> bool:
+    """Constant-time ASCII signature check that fails closed on non-ASCII inputs."""
+    if not signature:
+        return False
+    try:
+        return hmac.compare_digest(signature.encode("ascii"), expected.encode("ascii"))
+    except UnicodeEncodeError:
+        return False
+
+
+async def _lock_booking_then_payment(
+    db: AsyncSession, payment_id: uuid.UUID
+) -> tuple[Booking, Payment]:
+    """Acquire row locks in global order (Booking -> Payment) to eliminate deadlocks."""
+    bid_row = (
+        await db.execute(select(Payment.booking_id).where(Payment.id == payment_id))
+    ).scalar_one_or_none()
+    if bid_row is None:
+        raise NotFoundException("Payment", payment_id)
+
+    booking = (
+        await db.execute(select(Booking).where(Booking.id == bid_row).with_for_update())
+    ).scalar_one_or_none()
+    if not booking:
+        raise NotFoundException("Booking", bid_row)
+
+    payment = (
+        await db.execute(select(Payment).where(Payment.id == payment_id).with_for_update())
+    ).scalar_one_or_none()
+    if not payment:
+        raise NotFoundException("Payment", payment_id)
+    return booking, payment
+
+
 class PaymentService:
     @staticmethod
     async def _create_razorpay_order(
@@ -91,15 +125,22 @@ class PaymentService:
         return order_id
 
     @staticmethod
-    async def _create_razorpay_refund(provider_payment_id: str, amount_minor: int, reason: str) -> str:
+    async def _create_razorpay_refund(
+        provider_payment_id: str,
+        amount_minor: int,
+        reason: str,
+        idempotency_key: str | None = None,
+    ) -> str:
         """Issue refund via Razorpay Refunds API and return provider refund_id."""
         if not settings.RAZORPAY_KEY_ID or not settings.RAZORPAY_KEY_SECRET:
             raise BusinessRuleViolationException("Razorpay API credentials are not configured.")
 
+        headers = {"X-Razorpay-Idempotency": idempotency_key.strip()} if idempotency_key else {}
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
                 f"https://api.razorpay.com/v1/payments/{provider_payment_id}/refund",
                 auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET),
+                headers=headers,
                 json={"amount": amount_minor, "notes": {"reason": reason[:250]}},
             )
         if resp.status_code not in (200, 201):
@@ -179,30 +220,38 @@ class PaymentService:
         if settings.ENVIRONMENT == "production" and provider == "mock":
             raise BusinessRuleViolationException("Mock payment provider is disabled in production.")
 
-        # 4. Prevent duplicate open orders for same (booking_id, payment_type)
+        # 4. Enforce single pending payment order per booking and idempotent reuse for matching stage
         open_stmt = (
             select(Payment)
             .where(
                 Payment.booking_id == req.booking_id,
-                Payment.payment_type == req.payment_type,
                 Payment.payment_status == "pending",
-                Payment.provider == provider,
             )
             .order_by(Payment.created_at.desc())
             .with_for_update()
         )
-        open_payment = (await db.execute(open_stmt)).scalars().first()
-        if open_payment and open_payment.amount_minor == expected_amount and open_payment.provider_order_id:
-            return CreatePaymentOrderResponse(
-                payment_id=open_payment.id,
-                booking_id=open_payment.booking_id,
-                provider=open_payment.provider,
-                provider_order_id=open_payment.provider_order_id,
-                provider_key_id=settings.RAZORPAY_KEY_ID if provider == "razorpay" else None,
-                amount_minor=open_payment.amount_minor,
-                currency_code=open_payment.currency_code,
-                client_secret=None,
-                idempotent_replay=True,
+        open_payments = list((await db.execute(open_stmt)).scalars().all())
+        for open_payment in open_payments:
+            if (
+                open_payment.payment_type == req.payment_type
+                and open_payment.provider == provider
+                and open_payment.amount_minor == expected_amount
+                and open_payment.provider_order_id
+            ):
+                return CreatePaymentOrderResponse(
+                    payment_id=open_payment.id,
+                    booking_id=open_payment.booking_id,
+                    provider=open_payment.provider,
+                    provider_order_id=open_payment.provider_order_id,
+                    provider_key_id=settings.RAZORPAY_KEY_ID if provider == "razorpay" else None,
+                    amount_minor=open_payment.amount_minor,
+                    currency_code=open_payment.currency_code,
+                    client_secret=None,
+                    idempotent_replay=True,
+                )
+        if open_payments:
+            raise ConflictException(
+                "An open payment order is already pending for this booking. Complete or expire it before initiating another."
             )
 
         payment_id = uuid.uuid4()
@@ -325,21 +374,95 @@ class PaymentService:
             )
 
     @staticmethod
+    def _record_refund_ledger(
+        db: AsyncSession,
+        booking: Booking,
+        payment: Payment,
+        refund: Refund,
+        reason: str,
+        *,
+        actor_user_id: uuid.UUID | None = None,
+    ) -> None:
+        """Append immutable refund debit and proportional commission/payout-hold reversals."""
+        db.add(
+            PaymentLedgerEntry(
+                booking_id=booking.id,
+                payment_id=payment.id,
+                refund_id=refund.id,
+                entry_type="refund_issued",
+                direction="debit",
+                amount_minor=refund.amount_minor,
+                currency_code=payment.currency_code,
+                notes=reason,
+            )
+        )
+        rev_commission = (refund.amount_minor * settings.PLATFORM_COMMISSION_BPS) // 10_000
+        rev_payable = refund.amount_minor - rev_commission
+        if rev_commission > 0:
+            db.add(
+                PaymentLedgerEntry(
+                    booking_id=booking.id,
+                    payment_id=payment.id,
+                    refund_id=refund.id,
+                    entry_type="platform_commission",
+                    direction="credit",
+                    amount_minor=rev_commission,
+                    currency_code=payment.currency_code,
+                    notes="Proportional commission reversal on refund",
+                )
+            )
+        if rev_payable > 0:
+            db.add(
+                PaymentLedgerEntry(
+                    booking_id=booking.id,
+                    payment_id=payment.id,
+                    refund_id=refund.id,
+                    entry_type="payout_hold",
+                    direction="debit",
+                    amount_minor=rev_payable,
+                    currency_code=payment.currency_code,
+                    notes="Payout hold released/reversed for refund",
+                )
+            )
+        db.add(
+            AuditLog(
+                actor_user_id=actor_user_id,
+                action="payment_refunded",
+                resource_type="refund",
+                resource_id=refund.id,
+                metadata_payload={
+                    "booking_id": str(booking.id),
+                    "payment_id": str(payment.id),
+                    "amount_minor": refund.amount_minor,
+                    "provider_refund_id": refund.provider_refund_id,
+                    "reason": reason[:200],
+                },
+            )
+        )
+
+    @staticmethod
     def _apply_captured_payment(
         db: AsyncSession,
         booking: Booking,
         payment: Payment,
         provider_payment_id: str | None,
         signature: str | None,
+        *,
+        allow_overcapture_audit: bool = False,
     ) -> None:
-        """Apply verified payment amount to booking row and ledger (expects rows already locked FOR UPDATE)."""
+        """Apply verified payment amount to booking row and ledger (expects Booking -> Payment locked)."""
         if payment.payment_status == "captured":
             return
         if payment.payment_status == "refunded":
             raise BusinessRuleViolationException("Cannot mark a refunded payment as captured.")
 
         new_paid_total = (booking.paid_amount_minor or 0) + payment.amount_minor
-        if new_paid_total > booking.agreed_amount_minor:
+        is_cancelled = booking.booking_status == "cancelled"
+        is_overcapture = new_paid_total > booking.agreed_amount_minor
+
+        if (is_cancelled or is_overcapture) and not allow_overcapture_audit:
+            if is_cancelled:
+                raise BusinessRuleViolationException("Cannot capture payment for a cancelled booking.")
             raise BusinessRuleViolationException(
                 "Capturing this payment would exceed the agreed booking total."
             )
@@ -352,6 +475,34 @@ class PaymentService:
         payment.verified_at = datetime.now(UTC)
 
         booking.paid_amount_minor = new_paid_total
+        if is_cancelled or is_overcapture:
+            db.add(
+                PaymentLedgerEntry(
+                    booking_id=booking.id,
+                    payment_id=payment.id,
+                    entry_type="payment_captured",
+                    direction="credit",
+                    amount_minor=payment.amount_minor,
+                    currency_code=payment.currency_code,
+                    notes="Gateway capture recorded while booking cancelled/overpaid (refund review required)",
+                )
+            )
+            db.add(
+                AuditLog(
+                    actor_user_id=None,
+                    action="payment_capture_anomaly_needs_review",
+                    resource_type="payment",
+                    resource_id=payment.id,
+                    metadata_payload={
+                        "booking_id": str(booking.id),
+                        "booking_status": booking.booking_status,
+                        "paid_amount_minor": new_paid_total,
+                        "agreed_amount_minor": booking.agreed_amount_minor,
+                    },
+                )
+            )
+            return
+
         if booking.booking_status == "pending_payment":
             booking.booking_status = "confirmed"
 
@@ -376,21 +527,15 @@ class PaymentService:
     async def verify_payment(
         db: AsyncSession, current_user: User, req: VerifyPaymentRequest
     ) -> Payment:
-        stmt = select(Payment).where(Payment.id == req.payment_id).with_for_update()
-        payment = (await db.execute(stmt)).scalar_one_or_none()
-        if not payment:
-            raise NotFoundException("Payment", req.payment_id)
-
-        b_stmt = select(Booking).where(Booking.id == payment.booking_id).with_for_update()
-        booking = (await db.execute(b_stmt)).scalar_one_or_none()
-        if not booking:
-            raise NotFoundException("Booking", payment.booking_id)
+        booking, payment = await _lock_booking_then_payment(db, req.payment_id)
 
         if current_user.role != "admin" and booking.customer_id != current_user.id:
             raise ForbiddenException("You do not have permission to verify payments for this booking.")
 
         if payment.payment_status == "captured":
             return payment
+        if booking.booking_status == "cancelled":
+            raise BusinessRuleViolationException("Cannot capture payment for a cancelled booking.")
 
         if not req.provider_signature:
             raise BusinessRuleViolationException("Payment signature is required for verification.")
@@ -399,7 +544,7 @@ class PaymentService:
             if settings.ENVIRONMENT == "production":
                 raise BusinessRuleViolationException("Mock payment verification is disabled in production.")
             expected_mock = compute_mock_signature(payment.provider_order_id or "", req.provider_payment_id)
-            if not hmac.compare_digest(req.provider_signature, expected_mock):
+            if not _safe_hmac_compare(req.provider_signature, expected_mock):
                 await PaymentService._persist_failed_payment(db, payment.id)
                 raise BusinessRuleViolationException("Payment signature verification failed.")
             if req.amount_minor is not None and req.amount_minor != payment.amount_minor:
@@ -414,11 +559,11 @@ class PaymentService:
                 f"{payment.provider_order_id}|{req.provider_payment_id}".encode(),
                 hashlib.sha256,
             ).hexdigest()
-            if not hmac.compare_digest(req.provider_signature, expected):
+            if not _safe_hmac_compare(req.provider_signature, expected):
                 await PaymentService._persist_failed_payment(db, payment.id)
                 raise BusinessRuleViolationException("Payment signature verification failed.")
 
-            # Confirm exact order_id, amount, currency, and status directly from Razorpay API
+            # Confirm exact order_id, amount, currency, and strictly captured status from Razorpay API
             entity = await PaymentService._fetch_razorpay_payment_entity(req.provider_payment_id)
             entity_amount = entity.get("amount")
             entity_currency = str(entity.get("currency", "")).upper()
@@ -428,7 +573,7 @@ class PaymentService:
                 or entity_currency != payment.currency_code.upper()
                 or not entity_order_id
                 or entity_order_id != payment.provider_order_id
-                or entity.get("status") not in ("captured", "authorized")
+                or entity.get("status") != "captured"
             ):
                 await PaymentService._persist_failed_payment(db, payment.id)
                 raise BusinessRuleViolationException("Gateway payment order, amount, or status mismatch.")
@@ -470,30 +615,26 @@ class PaymentService:
     ) -> bool:
         await apply_rls_context(db, role="system")
 
-        # 1. Fail-closed signature check BEFORE trusting any payload field
+        # 1. Fail-closed signature check BEFORE trusting any payload field (safe against non-ASCII)
         if provider == "razorpay":
             if not settings.RAZORPAY_WEBHOOK_SECRET:
                 raise BusinessRuleViolationException("Razorpay webhook secret is not configured.")
-            if not signature:
-                raise BusinessRuleViolationException("Webhook signature missing.")
             expected = hmac.new(
                 settings.RAZORPAY_WEBHOOK_SECRET.encode("utf-8"),
                 payload_str.encode("utf-8"),
                 hashlib.sha256,
             ).hexdigest()
-            if not hmac.compare_digest(signature, expected):
+            if not _safe_hmac_compare(signature, expected):
                 raise BusinessRuleViolationException("Invalid webhook signature.")
         elif provider == "mock":
             if settings.ENVIRONMENT == "production":
                 raise BusinessRuleViolationException("Mock payment webhooks are disabled in production.")
-            if not signature:
-                raise BusinessRuleViolationException("Mock webhook signature missing.")
             expected_mock = hmac.new(
                 settings.SECRET_KEY.encode("utf-8"),
                 payload_str.encode("utf-8"),
                 hashlib.sha256,
             ).hexdigest()
-            if not hmac.compare_digest(signature, expected_mock):
+            if not _safe_hmac_compare(signature, expected_mock):
                 raise BusinessRuleViolationException("Invalid webhook signature.")
         else:
             raise BusinessRuleViolationException(f"Unsupported webhook provider '{provider}'.")
@@ -504,12 +645,17 @@ class PaymentService:
         except Exception as exc:
             raise BusinessRuleViolationException("Invalid JSON webhook payload.") from exc
 
-        # Read event strictly from signed body (never default header to payment.captured)
+        # Read event & id strictly from the HMAC-signed JSON body (ignore untrusted header ids)
         event_type = raw_payload.get("event")
         if not event_type or not isinstance(event_type, str):
             raise BusinessRuleViolationException("Webhook payload must specify a valid 'event' name.")
 
-        resolved_event_id = event_id or raw_payload.get("id") or f"hash_{payload_hash}"
+        signed_event_id = raw_payload.get("id")
+        resolved_event_id = (
+            signed_event_id
+            if isinstance(signed_event_id, str) and signed_event_id.strip()
+            else f"hash_{payload_hash}"
+        )
 
         stmt = select(PaymentEvent).where(
             PaymentEvent.provider == provider,
@@ -525,12 +671,13 @@ class PaymentService:
         if event_type in ("payment.captured", "order.paid", "payment.failed"):
             order_id = payment_entity.get("order_id")
             if order_id:
-                p_stmt = select(Payment).where(Payment.provider_order_id == order_id).with_for_update()
-                p = (await db.execute(p_stmt)).scalar_one_or_none()
-                if p:
+                p_lookup = (
+                    await db.execute(select(Payment.id).where(Payment.provider_order_id == order_id))
+                ).scalar_one_or_none()
+                if p_lookup:
+                    booking, p = await _lock_booking_then_payment(db, p_lookup)
                     matched_payment_id = p.id
                     if event_type in ("payment.captured", "order.paid"):
-                        # Out-of-order guard: allow failed -> captured retries, never revert captured or refunded
                         if p.payment_status in ("pending", "failed"):
                             captured_amount = payment_entity.get("amount")
                             captured_currency = str(payment_entity.get("currency", p.currency_code)).upper()
@@ -542,32 +689,31 @@ class PaymentService:
                                 raise BusinessRuleViolationException(
                                     "Webhook payment currency does not match order currency."
                                 )
-                            b_stmt = select(Booking).where(Booking.id == p.booking_id).with_for_update()
-                            booking = (await db.execute(b_stmt)).scalar_one_or_none()
-                            if booking:
-                                PaymentService._apply_captured_payment(
-                                    db=db,
-                                    booking=booking,
-                                    payment=p,
-                                    provider_payment_id=payment_entity.get("id"),
-                                    signature=signature,
-                                )
+                            PaymentService._apply_captured_payment(
+                                db=db,
+                                booking=booking,
+                                payment=p,
+                                provider_payment_id=payment_entity.get("id"),
+                                signature=signature,
+                                allow_overcapture_audit=True,
+                            )
                     elif event_type == "payment.failed" and p.payment_status == "pending":
-                        # Out-of-order guard: delayed payment.failed NEVER overwrites captured or refunded
                         p.payment_status = "failed"
 
         elif event_type == "refund.processed":
             provider_pay_id = refund_entity.get("payment_id") or payment_entity.get("id")
             provider_ref_id = refund_entity.get("id")
             if provider_pay_id:
-                p_stmt = select(Payment).where(Payment.provider_payment_id == provider_pay_id).with_for_update()
-                p = (await db.execute(p_stmt)).scalar_one_or_none()
-                if p:
+                p_lookup = (
+                    await db.execute(
+                        select(Payment.id).where(Payment.provider_payment_id == provider_pay_id)
+                    )
+                ).scalar_one_or_none()
+                if p_lookup:
+                    booking, p = await _lock_booking_then_payment(db, p_lookup)
                     matched_payment_id = p.id
-                    b_stmt = select(Booking).where(Booking.id == p.booking_id).with_for_update()
-                    booking = (await db.execute(b_stmt)).scalar_one_or_none()
                     refund_amount = int(refund_entity.get("amount") or 0)
-                    if booking and refund_amount > 0:
+                    if refund_amount > 0:
                         existing_ref = None
                         if provider_ref_id:
                             existing_ref = (
@@ -598,17 +744,13 @@ class PaymentService:
                                 )
                                 db.add(ref_row)
                                 await db.flush()
-                                db.add(
-                                    PaymentLedgerEntry(
-                                        booking_id=booking.id,
-                                        payment_id=p.id,
-                                        refund_id=ref_row.id,
-                                        entry_type="refund_issued",
-                                        direction="debit",
-                                        amount_minor=refund_amount,
-                                        currency_code=p.currency_code,
-                                        notes="Webhook refund processed",
-                                    )
+                                PaymentService._record_refund_ledger(
+                                    db=db,
+                                    booking=booking,
+                                    payment=p,
+                                    refund=ref_row,
+                                    reason="Webhook refund processed",
+                                    actor_user_id=None,
                                 )
                                 booking.paid_amount_minor = max(
                                     0, (booking.paid_amount_minor or 0) - refund_amount
@@ -640,24 +782,24 @@ class PaymentService:
         payment_id: uuid.UUID,
         current_user: User,
         req: RefundRequest,
+        *,
+        idempotency_key: str | None = None,
     ) -> Refund:
-        p_stmt = select(Payment).where(Payment.id == payment_id).with_for_update()
-        payment = (await db.execute(p_stmt)).scalar_one_or_none()
-        if not payment:
-            raise NotFoundException("Payment", payment_id)
-
-        b_stmt = select(Booking).where(Booking.id == payment.booking_id).with_for_update()
-        booking = (await db.execute(b_stmt)).scalar_one_or_none()
-        if not booking:
-            raise NotFoundException("Booking", payment.booking_id)
-
         if current_user.role != "admin":
-            if booking.customer_id != current_user.id:
-                raise ForbiddenException("You do not have permission to request a refund for this payment.")
-            if booking.booking_status not in ("cancelled", "disputed"):
-                raise BusinessRuleViolationException(
-                    "Customer refunds are only permitted on cancelled or disputed bookings."
-                )
+            raise ForbiddenException(
+                "Direct gateway refunds require admin approval; submit a cancellation or dispute."
+            )
+
+        scoped_key: str | None = None
+        if idempotency_key:
+            scoped_key = f"payment_refund:{current_user.id}:{payment_id}:{idempotency_key.strip()}"
+            existing_rec = await db.get(IdempotencyRecord, scoped_key)
+            if existing_rec and _normalize_utc(existing_rec.expires_at) > datetime.now(UTC):
+                existing_ref = await db.get(Refund, uuid.UUID(str(existing_rec.response_payload["refund_id"])))
+                if existing_ref:
+                    return existing_ref
+
+        booking, payment = await _lock_booking_then_payment(db, payment_id)
 
         if payment.payment_status not in ("captured", "refunded"):
             raise BusinessRuleViolationException("Only captured payments can be refunded.")
@@ -683,7 +825,10 @@ class PaymentService:
             if not payment.provider_payment_id:
                 raise BusinessRuleViolationException("Missing Razorpay payment ID for refund.")
             provider_refund_id = await PaymentService._create_razorpay_refund(
-                payment.provider_payment_id, req.amount_minor, req.reason
+                payment.provider_payment_id,
+                req.amount_minor,
+                req.reason,
+                idempotency_key=idempotency_key,
             )
         else:
             provider_refund_id = f"rfnd_{payment.provider}_{uuid.uuid4().hex[:10]}"
@@ -699,21 +844,28 @@ class PaymentService:
         db.add(refund)
         await db.flush()
 
-        db.add(
-            PaymentLedgerEntry(
-                booking_id=booking.id,
-                payment_id=payment.id,
-                refund_id=refund.id,
-                entry_type="refund_issued",
-                direction="debit",
-                amount_minor=req.amount_minor,
-                currency_code=payment.currency_code,
-                notes=req.reason,
-            )
+        PaymentService._record_refund_ledger(
+            db=db,
+            booking=booking,
+            payment=payment,
+            refund=refund,
+            reason=req.reason,
+            actor_user_id=current_user.id,
         )
         booking.paid_amount_minor = max(0, (booking.paid_amount_minor or 0) - req.amount_minor)
         if already_refunded + req.amount_minor == payment.amount_minor:
             payment.payment_status = "refunded"
+
+        if scoped_key:
+            db.add(
+                IdempotencyRecord(
+                    key=scoped_key,
+                    action="create_refund",
+                    response_code=201,
+                    response_payload={"refund_id": str(refund.id)},
+                    expires_at=datetime.now(UTC) + timedelta(hours=24),
+                )
+            )
         await db.flush()
         return refund
 
@@ -775,17 +927,9 @@ class PaymentService:
         if settings.ENVIRONMENT == "production":
             raise ForbiddenException("Dev mock payment capture is disabled in production.")
 
-        stmt = select(Payment).where(Payment.id == payment_id).with_for_update()
-        payment = (await db.execute(stmt)).scalar_one_or_none()
-        if not payment:
-            raise NotFoundException("Payment", payment_id)
+        booking, payment = await _lock_booking_then_payment(db, payment_id)
         if payment.provider != "mock":
             raise BusinessRuleViolationException("Mock capture endpoint only supports mock provider orders.")
-
-        b_stmt = select(Booking).where(Booking.id == payment.booking_id).with_for_update()
-        booking = (await db.execute(b_stmt)).scalar_one_or_none()
-        if not booking:
-            raise NotFoundException("Booking", payment.booking_id)
 
         if current_user.role != "admin" and booking.customer_id != current_user.id:
             raise ForbiddenException("You do not have permission to capture this payment.")
@@ -801,6 +945,39 @@ class PaymentService:
             payment=payment,
             provider_payment_id=sim_pay_id,
             signature=sig,
+        )
+        await db.flush()
+        return payment
+
+    @staticmethod
+    async def confirm_bank_transfer(
+        db: AsyncSession, payment_id: uuid.UUID, admin_user: User, reference_id: str
+    ) -> Payment:
+        """Admin-only confirmation for bank_transfer payment orders with full ledger & audit trail."""
+        if admin_user.role != "admin":
+            raise ForbiddenException("Only platform administrators may confirm bank transfers.")
+
+        booking, payment = await _lock_booking_then_payment(db, payment_id)
+        if payment.provider != "bank_transfer":
+            raise BusinessRuleViolationException("Manual confirmation is only supported for bank_transfer orders.")
+        if payment.payment_status == "captured":
+            return payment
+
+        PaymentService._apply_captured_payment(
+            db=db,
+            booking=booking,
+            payment=payment,
+            provider_payment_id=reference_id.strip(),
+            signature=f"bank_ref:{reference_id.strip()}",
+        )
+        db.add(
+            AuditLog(
+                actor_user_id=admin_user.id,
+                action="bank_transfer_confirmed",
+                resource_type="payment",
+                resource_id=payment.id,
+                metadata_payload={"booking_id": str(booking.id), "reference_id": reference_id.strip()},
+            )
         )
         await db.flush()
         return payment
@@ -869,55 +1046,51 @@ class PaymentService:
                 ),
                 None,
             )
-            if captured_entity:
-                locked_pay = (
-                    await db.execute(select(Payment).where(Payment.id == item.id).with_for_update())
-                ).scalar_one()
-                locked_booking = (
-                    await db.execute(
-                        select(Booking).where(Booking.id == locked_pay.booking_id).with_for_update()
-                    )
-                ).scalar_one()
-                if locked_pay.payment_status == "pending":
-                    PaymentService._apply_captured_payment(
-                        db=db,
-                        booking=locked_booking,
-                        payment=locked_pay,
-                        provider_payment_id=str(captured_entity.get("id") or ""),
-                        signature="reconciled_api",
-                    )
-                    db.add(
-                        AuditLog(
-                            actor_user_id=admin_user.id if admin_user else None,
-                            action="payment_reconciled",
-                            resource_type="payment",
-                            resource_id=locked_pay.id,
-                            metadata_payload={
-                                "provider_order_id": order_id,
-                                "provider_payment_id": captured_entity.get("id"),
-                                "new_status": "captured",
-                            },
-                        )
-                    )
-                    reconciled_captured += 1
-                    details.append({"payment_id": str(item.id), "status": "captured"})
-            elif gw_payments and all(gp.get("status") == "failed" for gp in gw_payments):
-                locked_pay = (
-                    await db.execute(select(Payment).where(Payment.id == item.id).with_for_update())
-                ).scalar_one()
-                if locked_pay.payment_status == "pending":
-                    locked_pay.payment_status = "failed"
-                    db.add(
-                        AuditLog(
-                            actor_user_id=admin_user.id if admin_user else None,
-                            action="payment_reconciled",
-                            resource_type="payment",
-                            resource_id=locked_pay.id,
-                            metadata_payload={"provider_order_id": order_id, "new_status": "failed"},
-                        )
-                    )
-                    reconciled_failed += 1
-                    details.append({"payment_id": str(item.id), "status": "failed"})
+            try:
+                async with db.begin_nested():
+                    if captured_entity:
+                        locked_booking, locked_pay = await _lock_booking_then_payment(db, item.id)
+                        if locked_pay.payment_status == "pending":
+                            PaymentService._apply_captured_payment(
+                                db=db,
+                                booking=locked_booking,
+                                payment=locked_pay,
+                                provider_payment_id=str(captured_entity.get("id") or ""),
+                                signature="reconciled_api",
+                                allow_overcapture_audit=True,
+                            )
+                            db.add(
+                                AuditLog(
+                                    actor_user_id=admin_user.id if admin_user else None,
+                                    action="payment_reconciled",
+                                    resource_type="payment",
+                                    resource_id=locked_pay.id,
+                                    metadata_payload={
+                                        "provider_order_id": order_id,
+                                        "provider_payment_id": captured_entity.get("id"),
+                                        "new_status": "captured",
+                                    },
+                                )
+                            )
+                            reconciled_captured += 1
+                            details.append({"payment_id": str(item.id), "status": "captured"})
+                    elif gw_payments and all(gp.get("status") == "failed" for gp in gw_payments):
+                        _, locked_pay = await _lock_booking_then_payment(db, item.id)
+                        if locked_pay.payment_status == "pending":
+                            locked_pay.payment_status = "failed"
+                            db.add(
+                                AuditLog(
+                                    actor_user_id=admin_user.id if admin_user else None,
+                                    action="payment_reconciled",
+                                    resource_type="payment",
+                                    resource_id=locked_pay.id,
+                                    metadata_payload={"provider_order_id": order_id, "new_status": "failed"},
+                                )
+                            )
+                            reconciled_failed += 1
+                            details.append({"payment_id": str(item.id), "status": "failed"})
+            except Exception as exc:
+                details.append({"payment_id": str(item.id), "status": "reconcile_error", "error": str(exc)})
 
         await db.flush()
         return {

@@ -2,11 +2,12 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.permissions import require_professional
+from app.core.rate_limit import get_user_or_ip_key, limiter
 from app.core.responses import success_response
 from app.modules.identity.models import User
 from app.modules.identity.router import get_current_user, get_optional_current_user
@@ -98,7 +99,9 @@ async def delete_project(
 
 
 @router.post("/media/upload-url")
+@limiter.limit("20/hour", key_func=get_user_or_ip_key)
 async def generate_upload_url(
+    request: Request,
     req: UploadUrlRequest,
     current_user: User = Depends(get_current_user),
 ):

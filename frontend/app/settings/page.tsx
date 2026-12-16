@@ -18,6 +18,10 @@ export default function SettingsPage() {
   const [phoneInput, setPhoneInput] = useState("");
   const [phoneOtp, setPhoneOtp] = useState("");
   const [emailToken, setEmailToken] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [deletePassword, setDeletePassword] = useState("");
+  const smsEnabled = process.env.NEXT_PUBLIC_SMS_ENABLED === "true";
 
   const loadSettingsData = useCallback(async () => {
     if (!user) return;
@@ -103,41 +107,91 @@ export default function SettingsPage() {
             <div className="font-semibold text-white">
               Phone OTP: {user.phone_verified_at || user.phone_verified ? "Verified" : "Unverified"}
             </div>
-            <div className="flex gap-2">
-              <input
-                type="tel"
-                placeholder="+91..."
-                value={phoneInput}
-                onChange={(e) => setPhoneInput(e.target.value)}
-                className="flex-1 bg-[#131418] border border-white/10 rounded px-2 py-1 text-white"
-              />
-              <button
-                type="button"
-                onClick={() => api.requestPhoneOtp({ phone: phoneInput }).then(() => notify("OTP dispatched.", "success")).catch((e) => notify(e.message, "error"))}
-                className="px-3 py-1 rounded bg-white/10 text-white"
-              >
-                Send OTP
-              </button>
-            </div>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                placeholder="6-digit OTP"
-                value={phoneOtp}
-                onChange={(e) => setPhoneOtp(e.target.value)}
-                className="flex-1 bg-[#131418] border border-white/10 rounded px-2 py-1 text-white"
-              />
-              <button
-                type="button"
-                onClick={() => api.confirmPhoneOtp({ code: phoneOtp }).then(() => { notify("Phone verified!", "success"); refreshUser(); }).catch((e) => notify(e.message, "error"))}
-                className="px-3 py-1 rounded bg-[#C73D07] text-white font-semibold"
-              >
-                Confirm
-              </button>
-            </div>
+            {smsEnabled ? (
+              <>
+                <div className="flex gap-2">
+                  <input
+                    type="tel"
+                    placeholder="+91..."
+                    value={phoneInput}
+                    onChange={(e) => setPhoneInput(e.target.value)}
+                    className="flex-1 bg-[#131418] border border-white/10 rounded px-2 py-1 text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => api.requestPhoneOtp({ phone: phoneInput }).then(() => notify("OTP dispatched.", "success")).catch((e) => notify(e.message, "error"))}
+                    className="px-3 py-1 rounded bg-white/10 text-white"
+                  >
+                    Send OTP
+                  </button>
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    placeholder="6-digit OTP"
+                    value={phoneOtp}
+                    onChange={(e) => setPhoneOtp(e.target.value)}
+                    className="flex-1 bg-[#131418] border border-white/10 rounded px-2 py-1 text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => api.confirmPhoneOtp({ code: phoneOtp }).then(() => { notify("Phone verified!", "success"); refreshUser(); }).catch((e) => notify(e.message, "error"))}
+                    className="px-3 py-1 rounded bg-[#C73D07] text-white font-semibold"
+                  >
+                    Confirm
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p className="text-gray-400">
+                SMS OTP dispatch is unavailable in this environment (SMS gateway integration not configured).
+              </p>
+            )}
           </div>
         </div>
       </div>
+
+      {/* Change Password */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          api
+            .changePassword({ current_password: currentPassword, new_password: newPassword })
+            .then(() => {
+              notify("Password changed and active sessions refreshed.", "success");
+              setCurrentPassword("");
+              setNewPassword("");
+            })
+            .catch((err) => notify(getErrorMessage(err, "Could not update password."), "error"));
+        }}
+        className="p-6 rounded-2xl bg-[#14151b] border border-white/10 space-y-3"
+      >
+        <h2 className="text-base font-bold text-white flex items-center gap-2">
+          <Key className="w-4 h-4 text-[#FF5E1E]" /> Change Password
+        </h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-2xl">
+          <input
+            type="password"
+            required
+            placeholder="Current password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            className="bg-[#1b1c23] border border-white/10 rounded-lg px-3 py-2 text-white"
+          />
+          <input
+            type="password"
+            required
+            minLength={8}
+            placeholder="New password (min 8 chars)"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            className="bg-[#1b1c23] border border-white/10 rounded-lg px-3 py-2 text-white"
+          />
+        </div>
+        <button type="submit" className="px-4 py-2 rounded-lg bg-[#C73D07] hover:bg-[#B83606] text-white font-semibold">
+          Update Password
+        </button>
+      </form>
 
       {/* TOTP 2FA */}
       <div className="p-6 rounded-2xl bg-[#14151b] border border-white/10 space-y-3">
@@ -238,21 +292,32 @@ export default function SettingsPage() {
           >
             <Download className="w-3.5 h-3.5" /> Download Personal Data JSON
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              api
-                .deleteMyAccount({ confirm_phrase: "DELETE" })
-                .then(async () => {
-                  await logout();
-                  notify("Account anonymized cleanly under DPDPA.", "info");
-                })
-                .catch((e) => notify(e.message, "error"));
-            }}
-            className="px-4 py-2 rounded-xl bg-red-500/20 text-red-300 border border-red-500/30 font-semibold flex items-center gap-1.5"
-          >
-            <Trash2 className="w-3.5 h-3.5" /> Anonymize & Delete Account
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="password"
+              aria-label="Current password to confirm account deletion"
+              placeholder="Confirm current password"
+              value={deletePassword}
+              onChange={(e) => setDeletePassword(e.target.value)}
+              className="bg-[#1b1c23] border border-white/15 rounded-xl px-3 py-2 text-white"
+            />
+            <button
+              type="button"
+              disabled={!deletePassword}
+              onClick={() => {
+                api
+                  .deleteMyAccount({ confirm_phrase: "DELETE", password: deletePassword })
+                  .then(async () => {
+                    await logout();
+                    notify("Account anonymized cleanly under DPDPA.", "info");
+                  })
+                  .catch((e) => notify(getErrorMessage(e, "Account deletion failed."), "error"));
+              }}
+              className="px-4 py-2 rounded-xl bg-red-500/20 disabled:opacity-50 text-red-300 border border-red-500/30 font-semibold flex items-center gap-1.5"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Anonymize & Delete Account
+            </button>
+          </div>
         </div>
       </div>
     </div>

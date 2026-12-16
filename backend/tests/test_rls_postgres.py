@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
 
 from app.core.database import _apply_rls_context_on_begin, apply_rls_context
 from app.core.security import hash_password
@@ -173,3 +174,27 @@ async def test_postgres_live_rls_and_after_commit_isolation(session_factory):
         assert [p.booking_id for p in pays_after] == [bk_a_id]
         assert [entry.booking_id for entry in ledger_after] == [bk_a_id]
         assert [q.id for q in quots_after] == [quot_a_id]
+
+    # Append-only DB protection on payment_ledger_entries & audit_logs (BE-014)
+    async with session_factory() as append_s:
+        await apply_rls_context(append_s, role="system")
+        await append_s.execute(
+            text(
+                "INSERT INTO audit_logs (id, action, resource_type, metadata, created_at) "
+                "VALUES (:id, 'rls_test', 'system', '{}'::jsonb, now())"
+            ),
+            {"id": str(uuid.uuid4())},
+        )
+        await append_s.commit()
+
+    async with session_factory() as mut_s:
+        await apply_rls_context(mut_s, role="system")
+        with pytest.raises(DBAPIError):
+            await mut_s.execute(text("UPDATE payment_ledger_entries SET amount_minor = 1"))
+            await mut_s.flush()
+        await mut_s.rollback()
+
+        with pytest.raises(DBAPIError):
+            await mut_s.execute(text("DELETE FROM audit_logs"))
+            await mut_s.flush()
+        await mut_s.rollback()

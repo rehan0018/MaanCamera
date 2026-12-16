@@ -22,8 +22,50 @@
 	}
 	respond @metrics_blocked 403
 
+	# Media Object Storage Proxy (SeaweedFS):
+	# 1. Signed presigned PUT uploads to either bucket (SigV4 signature required)
+	@media_signed_upload {
+		method PUT
+		path /mc-public-portfolios/* /mc-private-originals/*
+		query X-Amz-Signature=*
+	}
+	handle @media_signed_upload {
+		reverse_proxy seaweedfs:8333 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	# 2. Signed GET/HEAD downloads from private originals or signed public objects
+	@media_signed_download {
+		method GET HEAD
+		path /mc-private-originals/* /mc-public-portfolios/*
+		query X-Amz-Signature=*
+	}
+	handle @media_signed_download {
+		reverse_proxy seaweedfs:8333 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	# 3. Anonymous public GET/HEAD strictly for sanitized processed WebP portfolio assets
+	@media_public_processed {
+		method GET HEAD
+		path /mc-public-portfolios/public/processed/*
+	}
+	handle @media_public_processed {
+		reverse_proxy seaweedfs:8333 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	# 4. Block all unsigned PUT/POST/DELETE or unsigned private/raw bucket access
+	@media_blocked {
+		path /mc-public-portfolios/* /mc-private-originals/*
+	}
+	respond @media_blocked 403
+
 	@api_paths {
-		path /api/* /docs /docs/* /redoc /redoc/* /health /ready
+		path /api/* /health /ready
 	}
 
 	handle @api_paths {

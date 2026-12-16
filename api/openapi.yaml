@@ -304,12 +304,50 @@ paths:
       - Authentication & Users
       summary: Setup Totp
       operationId: setup_totp_api_v1_auth_totp_setup_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/TotpSetupRequest'
+              - type: 'null'
+              title: Req
       responses:
         '200':
           description: Successful Response
           content:
             application/json:
               schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/auth/change-password:
+    post:
+      tags:
+      - Authentication & Users
+      summary: Change Password
+      operationId: change_password_api_v1_auth_change_password_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/auth/totp/enable:
     post:
       tags:
@@ -1190,6 +1228,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/quotations/{id}/reject:
+    post:
+      tags:
+      - Quotations
+      summary: Reject Quotation
+      operationId: reject_quotation_api_v1_quotations__id__reject_post
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/quotations/{id}/withdraw:
+    post:
+      tags:
+      - Quotations
+      summary: Withdraw Quotation
+      operationId: withdraw_quotation_api_v1_quotations__id__withdraw_post
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/bookings/me:
     get:
       tags:
@@ -1389,6 +1479,14 @@ paths:
           type: string
           format: uuid
           title: Payment Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
       requestBody:
         required: true
         content:
@@ -1472,6 +1570,38 @@ paths:
           type: string
           format: uuid
           title: Payment Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/payments/{payment_id}/admin-confirm:
+    post:
+      tags:
+      - Payments
+      summary: Admin Confirm Bank Transfer
+      operationId: admin_confirm_bank_transfer_api_v1_payments__payment_id__admin_confirm_post
+      parameters:
+      - name: payment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Payment Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BankTransferConfirmRequest'
       responses:
         '200':
           description: Successful Response
@@ -1922,6 +2052,17 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
+    BankTransferConfirmRequest:
+      properties:
+        reference_id:
+          type: string
+          maxLength: 120
+          minLength: 3
+          title: Reference Id
+      type: object
+      required:
+      - reference_id
+      title: BankTransferConfirmRequest
     BookingCancelRequest:
       properties:
         cancellation_reason:
@@ -1943,6 +2084,23 @@ components:
       required:
       - booking_status
       title: BookingStatusUpdate
+    ChangePasswordRequest:
+      properties:
+        current_password:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Current Password
+        new_password:
+          type: string
+          maxLength: 128
+          minLength: 8
+          title: New Password
+      type: object
+      required:
+      - current_password
+      - new_password
+      title: ChangePasswordRequest
     CompareRequest:
       properties:
         professional_ids:
@@ -2128,6 +2286,7 @@ components:
             type: string
             format: uuid
           type: array
+          maxItems: 5
           minItems: 1
           title: Professional Ids
       type: object
@@ -2686,6 +2845,23 @@ components:
       required:
       - code
       title: TotpCodeRequest
+    TotpSetupRequest:
+      properties:
+        current_code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Current Code
+        password:
+          anyOf:
+          - type: string
+            maxLength: 128
+            minLength: 1
+          - type: 'null'
+          title: Password
+      type: object
+      title: TotpSetupRequest
     UploadUrlRequest:
       properties:
         filename:

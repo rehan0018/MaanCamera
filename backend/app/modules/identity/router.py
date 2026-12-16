@@ -13,6 +13,7 @@ from app.core.responses import success_response
 from app.core.security import generate_csrf_token, hash_session_token
 from app.modules.identity.models import User
 from app.modules.identity.schemas import (
+    ChangePasswordRequest,
     ConsentRecordResponse,
     DeleteAccountRequest,
     EmailVerifyConfirmRequest,
@@ -21,6 +22,7 @@ from app.modules.identity.schemas import (
     PhoneOtpConfirmRequest,
     PhoneOtpRequest,
     TotpCodeRequest,
+    TotpSetupRequest,
     UserLoginRequest,
     UserRegisterRequest,
     UserResponse,
@@ -219,7 +221,9 @@ async def request_phone_otp(
 
 
 @router.post("/auth/verify-phone/confirm")
+@limiter.limit("10/minute")
 async def confirm_phone_otp(
+    request: Request,
     req: PhoneOtpConfirmRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -289,11 +293,34 @@ async def revoke_session_by_id(
 
 @router.post("/auth/totp/setup")
 async def setup_totp(
+    req: TotpSetupRequest | None = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    secret, otpauth_uri = await IdentityService.setup_totp(db, current_user)
+    secret, otpauth_uri = await IdentityService.setup_totp(
+        db,
+        current_user,
+        current_code=req.current_code if req else None,
+        password=req.password if req else None,
+    )
     return success_response(data={"secret": secret, "otpauth_uri": otpauth_uri})
+
+
+@router.post("/auth/change-password")
+async def change_password(
+    request: Request,
+    req: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await IdentityService.change_password(
+        db,
+        current_user,
+        current_password=req.current_password,
+        new_password=req.new_password,
+        current_session_token=_extract_session_token(request),
+    )
+    return success_response(data={"message": "Password changed cleanly and other sessions revoked."})
 
 
 @router.post("/auth/totp/enable")

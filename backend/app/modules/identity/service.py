@@ -1,11 +1,12 @@
 """Service for authentication, account lockout, TOTP 2FA, verification tokens, sessions, and DPDP compliance."""
 
 import contextlib
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import settings
@@ -19,17 +20,20 @@ from app.core.exceptions import (
     UnauthorizedException,
 )
 from app.core.security import (
+    DUMMY_PASSWORD_HASH,
     build_totp_uri,
     calculate_session_expiry,
+    decrypt_totp_secret,
+    encrypt_totp_secret,
     generate_one_time_token,
     generate_otp_code,
     generate_session_token,
     generate_totp_secret,
     hash_one_time_token,
-    hash_password,
+    hash_password_async,
     hash_session_token,
     verify_otp_code,
-    verify_password,
+    verify_password_async,
     verify_totp_code,
 )
 from app.integrations.notifications.mailer import send_email_notification, send_sms_otp
@@ -37,10 +41,24 @@ from app.modules.bookings.models import Booking
 from app.modules.enquiries.models import Enquiry
 from app.modules.identity.models import ConsentRecord, IdentityToken, User, UserSession
 from app.modules.identity.schemas import UserLoginRequest, UserRegisterRequest
+from app.modules.professionals.models import ProfessionalProfile
 from app.modules.quotations.models import Quotation
 from app.modules.reviews.models import Review
 
 MAX_OTP_ATTEMPTS = 5
+MAX_OTP_REQUESTS_PER_10M = 3
+_E164_RE = re.compile(r"^\+[1-9]\d{7,14}$")
+
+
+def _normalize_e164_phone(raw: str) -> str:
+    cleaned = re.sub(r"[\s\-().]", "", raw.strip())
+    if re.fullmatch(r"[6-9]\d{9}", cleaned):
+        cleaned = f"+91{cleaned}"
+    elif re.fullmatch(r"91[6-9]\d{9}", cleaned):
+        cleaned = f"+{cleaned}"
+    if not _E164_RE.fullmatch(cleaned):
+        raise BusinessRuleViolationException("Phone number must be valid E.164 format (e.g. +919876543210).")
+    return cleaned
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -81,8 +99,9 @@ class IdentityService:
         if result.scalar_one_or_none():
             raise ConflictException("An account with this email address already exists.")
 
-        if req.phone:
-            phone_stmt = select(User).where(User.phone == req.phone.strip())
+        normalized_phone = _normalize_e164_phone(req.phone) if req.phone else None
+        if normalized_phone:
+            phone_stmt = select(User).where(User.phone == normalized_phone)
             if (await db.execute(phone_stmt)).scalar_one_or_none():
                 raise ConflictException("An account with this phone number already exists.")
 
@@ -92,8 +111,8 @@ class IdentityService:
 
         user = User(
             email=normalized_email,
-            phone=req.phone.strip() if req.phone else None,
-            password_hash=hash_password(req.password),
+            phone=normalized_phone,
+            password_hash=await hash_password_async(req.password),
             full_name=req.full_name,
             role=req.role or "customer",
             status="active",
@@ -179,21 +198,23 @@ class IdentityService:
         if user and user.locked_until and _ensure_utc(user.locked_until) > now:
             raise LockedException("Account temporarily locked due to repeated failed login attempts.")
 
-        if not user or not user.password_hash or not verify_password(req.password, user.password_hash):
-            if user:
-                await IdentityService._record_failed_login(db, user.id)
+        if not user or not user.password_hash:
+            # Constant-time dummy Argon2 check prevents timing enumeration on unknown accounts
+            await verify_password_async(req.password, DUMMY_PASSWORD_HASH)
+            raise UnauthorizedException("Invalid email address or password.")
+
+        if not await verify_password_async(req.password, user.password_hash):
+            await IdentityService._record_failed_login(db, user.id)
             raise UnauthorizedException("Invalid email address or password.")
 
         if user.status != "active":
             raise UnauthorizedException("Your account is currently inactive or suspended.")
 
-        if (user.totp_enabled or (user.role == "admin" and settings.REQUIRE_ADMIN_TOTP)) and (
-            not user.totp_secret
-            or not req.totp_code
-            or not verify_totp_code(user.totp_secret, req.totp_code)
-        ):
-            await IdentityService._record_failed_login(db, user.id)
-            raise UnauthorizedException("Valid two-factor authentication code is required.")
+        if user.totp_enabled or (user.role == "admin" and settings.REQUIRE_ADMIN_TOTP):
+            plain_secret = decrypt_totp_secret(user.totp_secret) if user.totp_secret else ""
+            if not plain_secret or not req.totp_code or not verify_totp_code(plain_secret, req.totp_code):
+                await IdentityService._record_failed_login(db, user.id)
+                raise UnauthorizedException("Valid two-factor authentication code is required.")
 
         # Reset lockout counters on successful authentication
         if user.failed_login_attempts or user.locked_until:
@@ -227,11 +248,13 @@ class IdentityService:
         if not session:
             return None
 
-        session.last_used_at = datetime.now(UTC)
+        now = datetime.now(UTC)
+        # Throttle session timestamp updates (at most every 5m) to prevent lock contention
+        if (now - _ensure_utc(session.last_used_at)) >= timedelta(minutes=5):
+            session.last_used_at = now
         user = await db.get(User, session.user_id)
         if not user or user.status != "active":
             return None
-        await db.flush()
         return session, user
 
     @staticmethod
@@ -343,9 +366,39 @@ class IdentityService:
 
     @staticmethod
     async def request_phone_otp(db: AsyncSession, user: User, phone: str | None) -> bool:
-        target_phone = (phone or user.phone or "").strip()
-        if not target_phone:
+        raw_phone = (phone or user.phone or "").strip()
+        if not raw_phone:
             raise BusinessRuleViolationException("A phone number is required to request an OTP.")
+        target_phone = _normalize_e164_phone(raw_phone)
+
+        window_start = datetime.now(UTC) - timedelta(minutes=10)
+        recent_count = int(
+            (
+                await db.execute(
+                    select(func.count(IdentityToken.id)).where(
+                        IdentityToken.token_type == "phone_otp",
+                        or_(IdentityToken.user_id == user.id, IdentityToken.target == target_phone),
+                        IdentityToken.created_at >= window_start,
+                    )
+                )
+            ).scalar()
+            or 0
+        )
+        if recent_count >= MAX_OTP_REQUESTS_PER_10M:
+            raise BusinessRuleViolationException(
+                "Too many OTP requests for this phone number. Please try again in 10 minutes."
+            )
+
+        # Invalidate previous unused OTPs for this user
+        await db.execute(
+            update(IdentityToken)
+            .where(
+                IdentityToken.user_id == user.id,
+                IdentityToken.token_type == "phone_otp",
+                IdentityToken.used_at.is_(None),
+            )
+            .values(used_at=datetime.now(UTC))
+        )
 
         code, code_hash = generate_otp_code()
         db.add(
@@ -365,7 +418,8 @@ class IdentityService:
     async def confirm_phone_otp(
         db: AsyncSession, user: User, code: str, phone: str | None = None
     ) -> User:
-        target_phone = (phone or user.phone or "").strip()
+        raw_phone = (phone or user.phone or "").strip()
+        target_phone = _normalize_e164_phone(raw_phone) if raw_phone else ""
         stmt = (
             select(IdentityToken)
             .where(
@@ -393,10 +447,16 @@ class IdentityService:
                     bind=db.bind, class_=AsyncSession, expire_on_commit=False
                 )
                 async with iso_factory() as iso_db:
-                    row = await iso_db.get(IdentityToken, token_row_id)
-                    if row:
-                        row.attempts = (row.attempts or 0) + 1
-                        await iso_db.commit()
+                    # Atomic increment prevents parallel OTP brute-force race
+                    await iso_db.execute(
+                        update(IdentityToken)
+                        .where(
+                            IdentityToken.id == token_row_id,
+                            IdentityToken.attempts < MAX_OTP_ATTEMPTS,
+                        )
+                        .values(attempts=IdentityToken.attempts + 1)
+                    )
+                    await iso_db.commit()
             raise BusinessRuleViolationException("Invalid verification OTP.")
 
         token_row.used_at = now
@@ -449,7 +509,7 @@ class IdentityService:
             raise BusinessRuleViolationException("Account is unavailable for password reset.")
 
         token_row.used_at = now
-        user.password_hash = hash_password(new_password)
+        user.password_hash = await hash_password_async(new_password)
         user.failed_login_attempts = 0
         user.locked_until = None
 
@@ -471,9 +531,56 @@ class IdentityService:
         return user
 
     @staticmethod
-    async def setup_totp(db: AsyncSession, user: User) -> tuple[str, str]:
+    async def change_password(
+        db: AsyncSession,
+        user: User,
+        *,
+        current_password: str,
+        new_password: str,
+        current_session_token: str | None = None,
+    ) -> bool:
+        if not user.password_hash or not await verify_password_async(current_password, user.password_hash):
+            raise UnauthorizedException("Current password verification failed.")
+        now = datetime.now(UTC)
+        user.password_hash = await hash_password_async(new_password)
+        revoke_stmt = (
+            update(UserSession)
+            .where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+        )
+        if current_session_token:
+            revoke_stmt = revoke_stmt.where(
+                UserSession.session_token_hash != hash_session_token(current_session_token)
+            )
+        await db.execute(revoke_stmt.values(revoked_at=now))
+        if user.email:
+            _schedule_email(
+                db,
+                user.email,
+                "Your MaanCamera password was changed",
+                f"Hello {user.full_name},\n\nYour password was changed cleanly.",
+                "password_changed",
+            )
+        await db.flush()
+        return True
+
+    @staticmethod
+    async def setup_totp(
+        db: AsyncSession,
+        user: User,
+        *,
+        current_code: str | None = None,
+        password: str | None = None,
+    ) -> tuple[str, str]:
+        if user.totp_enabled and user.totp_secret:
+            decrypted_existing = decrypt_totp_secret(user.totp_secret)
+            code_ok = bool(current_code and verify_totp_code(decrypted_existing, current_code))
+            pass_ok = bool(password and user.password_hash and await verify_password_async(password, user.password_hash))
+            if not (code_ok or pass_ok):
+                raise ForbiddenException(
+                    "Active two-factor authentication requires current TOTP code or password verification before resetting."
+                )
         secret = generate_totp_secret()
-        user.totp_secret = secret
+        user.totp_secret = encrypt_totp_secret(secret)
         user.totp_enabled = False
         await db.flush()
         return secret, build_totp_uri(secret, user.email or str(user.id))
@@ -482,7 +589,7 @@ class IdentityService:
     async def enable_totp(db: AsyncSession, user: User, code: str) -> bool:
         if not user.totp_secret:
             raise BusinessRuleViolationException("TOTP setup must be initialized before enabling.")
-        if not verify_totp_code(user.totp_secret, code):
+        if not verify_totp_code(decrypt_totp_secret(user.totp_secret), code):
             raise BusinessRuleViolationException("Invalid TOTP verification code.")
         user.totp_enabled = True
         await db.flush()
@@ -490,7 +597,9 @@ class IdentityService:
 
     @staticmethod
     async def disable_totp(db: AsyncSession, user: User, code: str) -> bool:
-        if user.totp_enabled and user.totp_secret and not verify_totp_code(user.totp_secret, code):
+        if not user.totp_enabled or not user.totp_secret:
+            raise BusinessRuleViolationException("Two-factor authentication is not enabled.")
+        if not verify_totp_code(decrypt_totp_secret(user.totp_secret), code):
             raise BusinessRuleViolationException("Invalid TOTP verification code.")
         user.totp_enabled = False
         user.totp_secret = None
@@ -615,18 +724,34 @@ class IdentityService:
         password: str | None = None,
     ) -> bool:
         """DPDP right-to-erasure anonymization while preserving financial/booking ledger integrity."""
-        if user.password_hash and password and not verify_password(password, user.password_hash):
-            raise UnauthorizedException("Current password verification failed.")
+        if user.password_hash and (
+            not password or not await verify_password_async(password, user.password_hash)
+        ):
+            raise UnauthorizedException("Current password verification is required to delete your account.")
 
-        active_bookings = (
+        owned_prof_ids = list(
+            (
+                await db.execute(
+                    select(ProfessionalProfile.id).where(ProfessionalProfile.owner_user_id == user.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        booking_filter = (
+            (Booking.customer_id == user.id) | (Booking.professional_id.in_(owned_prof_ids))
+            if owned_prof_ids
+            else (Booking.customer_id == user.id)
+        )
+        active_booking = (
             await db.execute(
                 select(Booking.id).where(
-                    Booking.customer_id == user.id,
+                    booking_filter,
                     Booking.booking_status.in_(["pending_payment", "confirmed", "in_progress", "disputed"]),
                 )
             )
-        ).scalar_one_or_none()
-        if active_bookings:
+        ).first()
+        if active_booking:
             raise BusinessRuleViolationException(
                 "Account cannot be deleted while active bookings or disputes are still open."
             )
@@ -641,6 +766,13 @@ class IdentityService:
         user.totp_enabled = False
         user.status = "deactivated"
         user.deleted_at = now
+
+        if owned_prof_ids:
+            await db.execute(
+                update(ProfessionalProfile)
+                .where(ProfessionalProfile.id.in_(owned_prof_ids))
+                .values(profile_visibility="private", display_name="Deleted Studio")
+            )
 
         await db.execute(
             update(UserSession)

@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   SlidersHorizontal,
   MapPin,
@@ -46,6 +46,8 @@ interface ProCard {
 }
 
 function SearchContent() {
+  const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
   const { notify } = useToast();
 
@@ -63,6 +65,73 @@ function SearchContent() {
   const [aiAuthRequired, setAiAuthRequired] = useState(false);
   const [professionals, setProfessionals] = useState<ProCard[]>([]);
   const [totalResults, setTotalResults] = useState(0);
+
+  const syncUrlParams = useCallback(
+    (overrides: {
+      q?: string;
+      city?: string;
+      category?: string;
+      shootDate?: string;
+      verifiedOnly?: boolean;
+      aiMode?: boolean;
+      aiQuery?: string;
+    }) => {
+      const nextQ = overrides.q !== undefined ? overrides.q : keyword;
+      const nextCity = overrides.city !== undefined ? overrides.city : city;
+      const nextCat = overrides.category !== undefined ? overrides.category : category;
+      const nextDate = overrides.shootDate !== undefined ? overrides.shootDate : shootDate;
+      const nextVer = overrides.verifiedOnly !== undefined ? overrides.verifiedOnly : verifiedOnly;
+      const nextAi = overrides.aiMode !== undefined ? overrides.aiMode : aiMode;
+      const nextAiQ = overrides.aiQuery !== undefined ? overrides.aiQuery : aiQuery;
+
+      const qs = new URLSearchParams();
+      if (nextQ.trim()) qs.set("q", nextQ.trim());
+      if (nextCity && nextCity !== "All") qs.set("city", nextCity);
+      if (nextCat && nextCat !== "all") qs.set("category", nextCat);
+      if (nextDate) qs.set("shoot_date", nextDate);
+      if (nextVer) qs.set("verified_only", "true");
+      if (nextAi) {
+        qs.set("ai", "true");
+        if (nextAiQ.trim()) qs.set("query", nextAiQ.trim());
+      }
+      const queryString = qs.toString();
+      router.replace(queryString ? `${pathname}?${queryString}` : pathname, { scroll: false });
+    },
+    [keyword, city, category, shootDate, verifiedOnly, aiMode, aiQuery, pathname, router]
+  );
+
+  useEffect(() => {
+    setKeyword(searchParams.get("q") || "");
+    setCity(searchParams.get("city") || "All");
+    setCategory(searchParams.get("category") || "all");
+    setShootDate(searchParams.get("shoot_date") || "");
+    setVerifiedOnly(searchParams.get("verified_only") === "true");
+    setAiMode(searchParams.get("ai") === "true");
+    setAiQuery(searchParams.get("query") || "");
+  }, [searchParams]);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem("mc_shortlist");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setShortlist(parsed.filter((x): x is string => typeof x === "string").slice(0, 4));
+        }
+      }
+    } catch {
+      // Ignore storage access errors in restricted browsing contexts
+    }
+  }, []);
+
+  const persistShortlist = (next: string[]) => {
+    setShortlist(next);
+    try {
+      window.localStorage.setItem("mc_shortlist", JSON.stringify(next));
+    } catch {
+      // Ignore storage write errors
+    }
+  };
 
   useEffect(() => {
     api
@@ -106,7 +175,7 @@ function SearchContent() {
           starting_price: Math.round((p.starting_price_minor || 0) / 100),
           verified: p.verification_status === "verified",
           experience: Number(p.years_experience || 0),
-          styles: [p.verification_status === "verified" ? "Verified" : "Onboarded"],
+          styles: [],
           image: p.cover_image || p.profile_image || null,
           match_score: p.match_score ?? undefined,
           match_explanation: p.match_explanation ?? undefined,
@@ -179,13 +248,13 @@ function SearchContent() {
 
   const toggleShortlist = (id: string) => {
     if (shortlist.includes(id)) {
-      setShortlist(shortlist.filter((x) => x !== id));
+      persistShortlist(shortlist.filter((x) => x !== id));
     } else {
       if (shortlist.length >= 4) {
         notify("You can compare up to 4 professionals at a time.", "info");
         return;
       }
-      setShortlist([...shortlist, id]);
+      persistShortlist([...shortlist, id]);
     }
   };
 
@@ -202,7 +271,11 @@ function SearchContent() {
 
         <button
           type="button"
-          onClick={() => setAiMode((prev) => !prev)}
+          onClick={() => {
+            const next = !aiMode;
+            setAiMode(next);
+            syncUrlParams({ aiMode: next });
+          }}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold border transition-all ${
             aiMode
               ? "bg-[#C73D07] border-[#FF5E1E] text-white shadow-lg shadow-[#FF5E1E]/25"
@@ -231,7 +304,10 @@ function SearchContent() {
             />
             <button
               type="button"
-              onClick={() => runAiSearch(aiQuery)}
+              onClick={() => {
+                syncUrlParams({ aiMode: true, aiQuery });
+                runAiSearch(aiQuery);
+              }}
               disabled={loading || !aiQuery.trim()}
               className="px-5 py-2.5 rounded-xl bg-[#C73D07] disabled:opacity-50 text-white text-xs font-semibold hover:bg-[#B83606] transition-colors flex items-center justify-center gap-1.5"
             >
@@ -280,6 +356,7 @@ function SearchContent() {
               onChange={(e) => {
                 setAiMode(false);
                 setKeyword(e.target.value);
+                syncUrlParams({ aiMode: false, q: e.target.value });
               }}
               className="w-full bg-[#1b1c23] border border-white/10 rounded-lg px-3 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-[#FF5E1E]"
             />
@@ -293,6 +370,7 @@ function SearchContent() {
               onChange={(e) => {
                 setAiMode(false);
                 setCity(e.target.value);
+                syncUrlParams({ aiMode: false, city: e.target.value });
               }}
               className="w-full bg-[#1b1c23] border border-white/10 rounded-lg px-3 py-2 text-xs text-white focus:outline-none"
             >
@@ -313,6 +391,7 @@ function SearchContent() {
               onChange={(e) => {
                 setAiMode(false);
                 setCategory(e.target.value);
+                syncUrlParams({ aiMode: false, category: e.target.value });
               }}
               className="w-full bg-[#1b1c23] border border-white/10 rounded-lg px-3 py-2 text-xs text-white focus:outline-none"
             >
@@ -334,6 +413,7 @@ function SearchContent() {
               onChange={(e) => {
                 setAiMode(false);
                 setShootDate(e.target.value);
+                syncUrlParams({ aiMode: false, shootDate: e.target.value });
               }}
               className="w-full bg-[#1b1c23] border border-white/10 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-[#FF5E1E]"
             />
@@ -347,6 +427,7 @@ function SearchContent() {
                 onChange={(e) => {
                   setAiMode(false);
                   setVerifiedOnly(e.target.checked);
+                  syncUrlParams({ aiMode: false, verifiedOnly: e.target.checked });
                 }}
                 className="rounded border-white/20 text-[#FF5E1E] focus:ring-0"
               />
@@ -406,6 +487,14 @@ function SearchContent() {
                   setShootDate("");
                   setVerifiedOnly(false);
                   setAiMode(false);
+                  syncUrlParams({
+                    q: "",
+                    city: "All",
+                    category: "all",
+                    shootDate: "",
+                    verifiedOnly: false,
+                    aiMode: false,
+                  });
                 }}
                 className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white"
               >
@@ -524,7 +613,7 @@ function SearchContent() {
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => setShortlist([])}
+              onClick={() => persistShortlist([])}
               className="text-xs text-gray-400 hover:text-white underline"
             >
               Clear

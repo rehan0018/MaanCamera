@@ -18,13 +18,15 @@ from app.core.config import settings
 from app.integrations.notifications.mailer import get_test_outbox
 from app.modules.bookings.models import Booking
 from app.modules.payments.models import Payment, PaymentEvent
-from app.workers.celery_app import celery_app
+from app.modules.portfolios.models import MediaAsset
+from app.workers.celery_app import celery_app, process_media_asset_with_storage
 from tests.conftest import csrf_headers
+from tests.test_phase0_security_and_payments import _FakeS3Client, _sample_jpeg_bytes
 
 
 @pytest.mark.asyncio
 async def test_draft_project_publish_workflow_and_portfolio_auto_provision(
-    client: AsyncClient, seed_users
+    client: AsyncClient, db_session: AsyncSession, seed_users
 ):
     cat = seed_users["category"]
     await client.post(
@@ -130,6 +132,21 @@ async def test_draft_project_publish_workflow_and_portfolio_auto_provision(
         )
     assert comp_res.status_code == 200
     asset_id = comp_res.json()["data"]["id"]
+
+    # Unprocessed (pending) public media MUST NOT allow project publishing yet (BE2-1)
+    pending_pub = await client.patch(
+        f"/projects/{project_id}",
+        json={"publication_status": "published"},
+        headers=csrf_headers(client),
+    )
+    assert pending_pub.status_code == 400
+
+    # Once Celery media sanitization completes, publishing succeeds and asset becomes public
+    asset_row = await db_session.get(MediaAsset, uuid.UUID(asset_id))
+    assert asset_row is not None
+    fake_s3 = _FakeS3Client({(settings.S3_BUCKET_PUBLIC_PORTFOLIOS, storage_key): _sample_jpeg_bytes()})
+    process_media_asset_with_storage(asset_row, storage_key, fake_s3)
+    await db_session.commit()
 
     pub_ok = await client.patch(
         f"/projects/{project_id}",
@@ -242,6 +259,18 @@ async def test_quotations_read_notifications_and_admin_verifications_reports(
     cap_res = await client.post(f"/payments/{payment_id}/mock-capture", headers=csrf_headers(client))
     assert cap_res.status_code == 200
     assert cap_res.json()["data"]["payment_status"] == "captured"
+
+    # Completion rejected until full balance is captured (BE-016 / T-09)
+    assert (await client.post(f"/bookings/{booking_id}/complete", headers=csrf_headers(client))).status_code == 400
+
+    bal_res = await client.post(
+        "/payments/create-order",
+        json={"booking_id": booking_id, "payment_type": "balance"},
+        headers=csrf_headers(client),
+    )
+    assert bal_res.status_code == 201
+    bal_pid = bal_res.json()["data"]["payment_id"]
+    assert (await client.post(f"/payments/{bal_pid}/mock-capture", headers=csrf_headers(client))).status_code == 200
 
     assert (await client.post(f"/bookings/{booking_id}/complete", headers=csrf_headers(client))).status_code == 200
     rev_res = await client.post(
@@ -478,7 +507,7 @@ async def test_payments_concurrency_razorpay_webhooks_and_reconciliation(
         assert post_fail_summary.json()["data"]["paid_amount_minor"] == 300000
         assert post_fail_summary.json()["data"]["payments"][0]["payment_status"] == "captured"
 
-        # Partial refund (100000) + over-refund guard (250000 > remaining 200000) -> 400
+        # Customer cannot self-refund (BE-001 -> 403); Admin executes partial refund (100000) + over-refund guard (400)
         await client.post(
             "/auth/login",
             json={"email": "customer@example.com", "password": "CustomerPass@2026!"},
@@ -487,6 +516,18 @@ async def test_payments_concurrency_razorpay_webhooks_and_reconciliation(
         await client.post(
             f"/bookings/{booking_id}/cancel",
             json={"cancellation_reason": "Testing partial refund schedule"},
+            headers=csrf_headers(client),
+        )
+        cust_forbidden = await client.post(
+            f"/payments/{payment_id}/refund",
+            json={"amount_minor": 100000, "reason": "Unauthorized customer refund"},
+            headers=csrf_headers(client),
+        )
+        assert cust_forbidden.status_code == 403
+
+        await client.post(
+            "/auth/login",
+            json={"email": "admin@example.com", "password": "AdminPass@2026!"},
             headers=csrf_headers(client),
         )
         with patch(
@@ -590,10 +631,11 @@ async def test_metrics_endpoint_exposes_prometheus_histograms_and_sentry_hook(cl
 async def test_headerless_webhook_payload_hash_fallback_and_celery_beat_and_search_availability(
     client: AsyncClient, db_session: AsyncSession, seed_users
 ):
-    # 1. Celery beat schedules reconcile and quotation expiry tasks
+    # 1. Celery beat schedules reconcile, quotation expiry, and expired auth cleanup tasks
     beat = celery_app.conf.beat_schedule
     assert "reconcile-stale-payments-15m" in beat
     assert "expire-stale-quotations-hourly" in beat
+    assert "cleanup-expired-auth-daily" in beat
 
     # 2. Headerless + id-less webhook derives deterministic hash_{payload_hash} event idempotency key
     orig_wh = settings.RAZORPAY_WEBHOOK_SECRET
@@ -643,3 +685,91 @@ async def test_headerless_webhook_payload_hash_fallback_and_celery_beat_and_sear
         )
         assert blocked.status_code == 403
         assert blocked.json()["error"]["code"] == "CSRF_ORIGIN_MISMATCH"
+
+
+@pytest.mark.asyncio
+async def test_review_report_duplicate_and_threshold_under_review(
+    client: AsyncClient, db_session: AsyncSession, seed_users
+):
+    from app.core.security import hash_password
+    from app.modules.identity.models import User
+    from app.modules.reviews.models import Review
+
+    cust = seed_users["customer"]
+    prof = seed_users["professional_profile"]
+    bk = Booking(
+        customer_id=cust.id,
+        professional_id=prof.id,
+        shoot_date=date(2026, 4, 1),
+        location="Pune",
+        agreed_amount_minor=100000,
+        paid_amount_minor=100000,
+        booking_status="completed",
+        completion_status="customer_accepted",
+    )
+    db_session.add(bk)
+    await db_session.flush()
+    rev = Review(
+        booking_id=bk.id,
+        customer_id=cust.id,
+        professional_id=prof.id,
+        overall_rating=5.0,
+        work_quality_rating=5.0,
+        communication_rating=5.0,
+        punctuality_rating=5.0,
+        value_rating=5.0,
+        review_text="Legitimate review protected against single-reporter brigade",
+        moderation_status="approved",
+    )
+    db_session.add(rev)
+
+    reporters = []
+    for idx in range(3):
+        u = User(
+            email=f"reporter{idx}@example.com",
+            password_hash=hash_password("RepPass@2026!"),
+            full_name=f"Reporter {idx}",
+            role="customer",
+        )
+        db_session.add(u)
+        reporters.append(u)
+    await db_session.commit()
+
+    # Reporter 0 reports once (approved stays approved), duplicate attempt -> 409 Conflict
+    await client.post("/auth/login", json={"email": "reporter0@example.com", "password": "RepPass@2026!"})
+    r0 = await client.post(
+        f"/reviews/{rev.id}/report",
+        json={"reason": "spam"},
+        headers=csrf_headers(client),
+    )
+    assert r0.status_code == 201
+    r0_dup = await client.post(
+        f"/reviews/{rev.id}/report",
+        json={"reason": "spam"},
+        headers=csrf_headers(client),
+    )
+    assert r0_dup.status_code == 409
+    assert (await db_session.get(Review, rev.id)).moderation_status == "approved"
+
+    # Reporter 1 -> still approved (< 3)
+    await client.post(
+        "/auth/login",
+        json={"email": "reporter1@example.com", "password": "RepPass@2026!"},
+        headers=csrf_headers(client),
+    )
+    assert (
+        await client.post(f"/reviews/{rev.id}/report", json={"reason": "abuse"}, headers=csrf_headers(client))
+    ).status_code == 201
+    assert (await db_session.get(Review, rev.id)).moderation_status == "approved"
+
+    # Reporter 2 -> threshold of 3 reached -> transitions to under_review
+    await client.post(
+        "/auth/login",
+        json={"email": "reporter2@example.com", "password": "RepPass@2026!"},
+        headers=csrf_headers(client),
+    )
+    assert (
+        await client.post(f"/reviews/{rev.id}/report", json={"reason": "fake"}, headers=csrf_headers(client))
+    ).status_code == 201
+    await db_session.refresh(rev)
+    assert rev.moderation_status == "under_review"

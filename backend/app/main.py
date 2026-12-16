@@ -23,7 +23,7 @@ from app.core.database import AsyncSessionLocal
 from app.core.exceptions import AppException
 from app.core.rate_limit import limiter
 from app.core.responses import error_response
-from app.core.security import PiiScrubbingFilter, verify_csrf_token
+from app.core.security import PiiScrubbingFilter, mask_pii_text, verify_csrf_token
 from app.modules.admin.router import router as admin_router
 from app.modules.ai.router import router as ai_router
 from app.modules.bookings.router import router as bookings_router
@@ -50,13 +50,15 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down MaanCamera Application Services...")
 
 
+_is_prod_like = settings.ENVIRONMENT in ("staging", "production")
+
 app = FastAPI(
     title="MaanCamera API",
     description="India's AI-Powered Marketplace & Business SaaS for Photography & Videography Professionals",
     version="1.0.0",
-    docs_url="/docs",
-    redoc_url="/redoc",
-    openapi_url="/api/v1/openapi.json",
+    docs_url=None if _is_prod_like else "/docs",
+    redoc_url=None if _is_prod_like else "/redoc",
+    openapi_url=None if _is_prod_like else "/api/v1/openapi.json",
     lifespan=lifespan,
 )
 
@@ -103,11 +105,11 @@ async def _report_error_to_sentry(request: Request, exc: Exception, req_id: str)
                 "values": [
                     {
                         "type": type(exc).__name__,
-                        "value": str(exc)[:500],
+                        "value": mask_pii_text(str(exc))[:500],
                     }
                 ]
             },
-            "extra": {"traceback_tail": traceback.format_exc()[-1500:]},
+            "extra": {"traceback_tail": mask_pii_text(traceback.format_exc()[-1500:])},
         }
         headers = {
             "X-Sentry-Auth": f"Sentry sentry_version=7, sentry_client=maancamera/1.0, sentry_key={key}",
@@ -178,7 +180,7 @@ async def security_and_request_context_middleware(request: Request, call_next):
     global _requests_total, _errors_5xx_total, _duration_seconds_sum, _duration_count
     elapsed_sec = time.perf_counter() - start_time
     matched_route = request.scope.get("route")
-    route_path = getattr(matched_route, "path", request.url.path)
+    route_path = getattr(matched_route, "path", None) or "unmatched"
     _requests_total += 1
     _duration_count += 1
     _duration_seconds_sum += elapsed_sec
@@ -256,7 +258,11 @@ async def app_exception_handler(request: Request, exc: AppException):
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
-    safe_errors = jsonable_encoder(exc.errors(), custom_encoder={BaseException: str})
+    sanitized_errors = [
+        {k: v for k, v in err.items() if k != "input"}
+        for err in exc.errors()
+    ]
+    safe_errors = jsonable_encoder(sanitized_errors, custom_encoder={BaseException: str})
     return error_response(
         code="VALIDATION_ERROR",
         message="Request parameters failed validation.",

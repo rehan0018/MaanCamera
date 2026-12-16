@@ -29,6 +29,30 @@ import {
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
 
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => { open: () => void };
+  }
+}
+
+let razorpayScriptPromise: Promise<boolean> | null = null;
+
+function loadRazorpayScript(): Promise<boolean> {
+  if (typeof window === "undefined") return Promise.resolve(false);
+  if (window.Razorpay) return Promise.resolve(true);
+  if (!razorpayScriptPromise) {
+    razorpayScriptPromise = new Promise((resolve) => {
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.async = true;
+      script.onload = () => resolve(Boolean(window.Razorpay));
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
+  }
+  return razorpayScriptPromise;
+}
+
 export default function CustomerDashboard() {
   const { user, loading: authLoading } = useAuth();
   const { notify } = useToast();
@@ -48,8 +72,6 @@ export default function CustomerDashboard() {
   const [paymentSummary, setPaymentSummary] = useState<BookingPaymentSummary | null>(null);
   const [activeOrder, setActiveOrder] = useState<PaymentOrderResult | null>(null);
   const [paymentStage, setPaymentStage] = useState<"advance" | "balance">("advance");
-  const [rzpPayId, setRzpPayId] = useState("");
-  const [rzpSig, setRzpSig] = useState("");
   const [refundReason, setRefundReason] = useState("");
   const [paymentBusy, setPaymentBusy] = useState(false);
 
@@ -124,6 +146,20 @@ export default function CustomerDashboard() {
     }
   };
 
+  const handleRejectQuotation = async (quotationId: string) => {
+    try {
+      await api.rejectQuotation(quotationId);
+      notify("Quotation declined.", "info");
+      if (quoteEnquiry) {
+        const res = await api.getEnquiryQuotations(quoteEnquiry.id);
+        setEnquiryQuotes(Array.isArray(res.data) ? res.data : []);
+      }
+      await loadDashboard();
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Unable to decline quotation."), "error");
+    }
+  };
+
   const openPaymentsDrawer = async (booking: BookingItem) => {
     setPaymentBooking(booking);
     setActiveOrder(null);
@@ -172,28 +208,57 @@ export default function CustomerDashboard() {
     }
   };
 
-  const handleVerifySignature = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!paymentBooking || !activeOrder) return;
-    setPaymentBusy(true);
-    try {
-      await api.verifyPayment({
-        payment_id: activeOrder.payment_id,
-        provider_payment_id: rzpPayId.trim(),
-        provider_signature: rzpSig.trim(),
-      });
-      notify("Payment verified and captured.", "success");
-      setActiveOrder(null);
-      setRzpPayId("");
-      setRzpSig("");
-      await loadDashboard();
-      const sumRes = await api.getBookingPayments(paymentBooking.id);
-      setPaymentSummary(sumRes.data);
-    } catch (err: unknown) {
-      notify(getErrorMessage(err, "Signature verification failed."), "error");
-    } finally {
-      setPaymentBusy(false);
+  const handleRazorpayCheckout = async (order: PaymentOrderResult) => {
+    if (!paymentBooking || !order.provider_key_id) {
+      notify("Razorpay key is not configured on the server.", "error");
+      return;
     }
+    setPaymentBusy(true);
+    const loaded = await loadRazorpayScript();
+    if (!loaded || !window.Razorpay) {
+      notify("Unable to load Razorpay Checkout script. Please check network access.", "error");
+      setPaymentBusy(false);
+      return;
+    }
+    const rzp = new window.Razorpay({
+      key: order.provider_key_id,
+      amount: order.amount_minor,
+      currency: order.currency_code || "INR",
+      name: "MaanCamera",
+      description: `Booking Payment (${paymentStage})`,
+      order_id: order.provider_order_id,
+      prefill: {
+        name: user?.full_name || "",
+        email: user?.email || "",
+        contact: user?.phone || undefined,
+      },
+      modal: {
+        ondismiss: () => setPaymentBusy(false),
+      },
+      handler: async (resp: {
+        razorpay_payment_id: string;
+        razorpay_order_id?: string;
+        razorpay_signature: string;
+      }) => {
+        try {
+          await api.verifyPayment({
+            payment_id: order.payment_id,
+            provider_payment_id: resp.razorpay_payment_id,
+            provider_signature: resp.razorpay_signature,
+          });
+          notify("Payment verified and captured.", "success");
+          setActiveOrder(null);
+          await loadDashboard();
+          const sumRes = await api.getBookingPayments(paymentBooking.id);
+          setPaymentSummary(sumRes.data);
+        } catch (err: unknown) {
+          notify(getErrorMessage(err, "Signature verification failed."), "error");
+        } finally {
+          setPaymentBusy(false);
+        }
+      },
+    });
+    rzp.open();
   };
 
   const handleRefundPayment = async (paymentId: string, amountMinor: number) => {
@@ -512,13 +577,22 @@ export default function CustomerDashboard() {
                       <span>Advance: <strong className="text-[#FF5E1E]">₹{Math.round(q.advance_amount_minor / 100).toLocaleString("en-IN")}</strong></span>
                     </div>
                     {q.status === "sent" && (
-                      <button
-                        type="button"
-                        onClick={() => handleAcceptQuotation(q.id)}
-                        className="mt-2 px-4 py-2 rounded-lg bg-[#C73D07] hover:bg-[#B83606] text-white font-semibold"
-                      >
-                        Accept Quotation & Create Booking
-                      </button>
+                      <div className="flex flex-wrap gap-2 mt-2">
+                        <button
+                          type="button"
+                          onClick={() => handleAcceptQuotation(q.id)}
+                          className="px-4 py-2 rounded-lg bg-[#C73D07] hover:bg-[#B83606] text-white font-semibold"
+                        >
+                          Accept Quotation & Create Booking
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRejectQuotation(q.id)}
+                          className="px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-gray-200 font-semibold"
+                        >
+                          Decline Quotation
+                        </button>
+                      </div>
                     )}
                   </div>
                 ))}
@@ -600,28 +674,26 @@ export default function CustomerDashboard() {
                         >
                           Complete Dev Mock Payment
                         </button>
-                      ) : (
-                        <form onSubmit={handleVerifySignature} className="space-y-2">
-                          <input
-                            type="text"
-                            required
-                            placeholder="Gateway Payment ID (e.g. pay_...)"
-                            value={rzpPayId}
-                            onChange={(e) => setRzpPayId(e.target.value)}
-                            className="w-full bg-[#131418] border border-white/15 rounded-lg px-3 py-2 text-white"
-                          />
-                          <input
-                            type="text"
-                            required
-                            placeholder="Gateway Signature HMAC"
-                            value={rzpSig}
-                            onChange={(e) => setRzpSig(e.target.value)}
-                            className="w-full bg-[#131418] border border-white/15 rounded-lg px-3 py-2 text-white"
-                          />
-                          <button type="submit" disabled={paymentBusy} className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-semibold">
-                            Verify & Capture Payment
+                      ) : activeOrder.provider === "razorpay" ? (
+                        <div className="space-y-2">
+                          <p className="text-gray-400">
+                            Complete payment securely in Razorpay&apos;s modal; signatures are verified server-side.
+                          </p>
+                          <button
+                            type="button"
+                            disabled={paymentBusy || !activeOrder.provider_key_id}
+                            onClick={() => handleRazorpayCheckout(activeOrder)}
+                            className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold"
+                          >
+                            {paymentBusy
+                              ? "Awaiting Checkout..."
+                              : `Pay ₹${Math.round(activeOrder.amount_minor / 100).toLocaleString("en-IN")} via Razorpay`}
                           </button>
-                        </form>
+                        </div>
+                      ) : (
+                        <p className="text-amber-300">
+                          Bank transfer reference <strong className="text-white">{activeOrder.provider_order_id}</strong> created. Complete NEFT/IMPS and quote this reference for admin verification.
+                        </p>
                       )}
                     </div>
                   )}
@@ -638,7 +710,8 @@ export default function CustomerDashboard() {
                       <strong className="text-emerald-400">₹{Math.round(p.amount_minor / 100).toLocaleString("en-IN")}</strong> ({p.payment_status})
                     </div>
                     {p.payment_status === "captured" &&
-                      (paymentBooking.booking_status === "cancelled" || paymentBooking.booking_status === "disputed") && (
+                      (paymentBooking.booking_status === "cancelled" || paymentBooking.booking_status === "disputed") &&
+                      (user?.role === "admin" ? (
                         <div className="flex items-center gap-2">
                           <input
                             type="text"
@@ -655,7 +728,11 @@ export default function CustomerDashboard() {
                             <RotateCcw className="w-3 h-3" /> Refund
                           </button>
                         </div>
-                      )}
+                      ) : (
+                        <span className="text-[11px] text-amber-300">
+                          Refund review handled by MaanCamera Support
+                        </span>
+                      ))}
                   </div>
                 ))}
               </div>

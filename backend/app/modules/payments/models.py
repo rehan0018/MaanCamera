@@ -29,6 +29,9 @@ class Payment(Base, TimestampMixin):
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
+        UniqueConstraint("provider_order_id", name="uq_payments_provider_order_id"),
+        UniqueConstraint("provider_payment_id", name="uq_payments_provider_payment_id"),
+        CheckConstraint("amount_minor > 0", name="ck_payments_amount_positive"),
         CheckConstraint(
             "provider IN ('mock', 'razorpay', 'bank_transfer')",
             name="ck_payments_provider",
@@ -83,6 +86,8 @@ class Refund(Base):
     )
 
     __table_args__ = (
+        UniqueConstraint("provider_refund_id", name="uq_refunds_provider_refund_id"),
+        CheckConstraint("amount_minor > 0", name="ck_refunds_amount_positive"),
         CheckConstraint("status IN ('pending', 'processed', 'failed')", name="ck_refunds_status"),
     )
 

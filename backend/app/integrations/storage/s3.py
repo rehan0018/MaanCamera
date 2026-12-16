@@ -30,6 +30,16 @@ class StorageService:
             region_name=settings.S3_REGION,
         )
 
+    def _get_public_client(self):
+        """Return S3 client configured with S3_PUBLIC_ENDPOINT_URL for browser-accessible presigned URLs."""
+        return self.session.client(
+            "s3",
+            endpoint_url=self.public_endpoint,
+            aws_access_key_id=self.access_key,
+            aws_secret_access_key=self.secret_key,
+            region_name=settings.S3_REGION,
+        )
+
     def get_sync_client(self):
         """Return synchronous boto3 S3 client for Celery workers."""
         return boto3.client(
@@ -55,7 +65,7 @@ class StorageService:
         safe_ext = extension.lower() if extension.startswith(".") else f".{extension.lower()}"
         unique_key = f"{prefix}/{owner_user_id}/{uuid.uuid4().hex}{safe_ext}"
 
-        async with self._get_client() as s3:
+        async with self._get_public_client() as s3:
             url = await s3.generate_presigned_url(
                 ClientMethod="put_object",
                 Params={
@@ -90,7 +100,7 @@ class StorageService:
     ) -> str:
         """Issue short-lived authorized S3 GET URL for private or protected media objects."""
         bucket = self.public_bucket if is_public else self.private_bucket
-        async with self._get_client() as s3:
+        async with self._get_public_client() as s3:
             return str(
                 await s3.generate_presigned_url(
                     ClientMethod="get_object",

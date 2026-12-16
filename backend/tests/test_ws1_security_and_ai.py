@@ -278,7 +278,7 @@ async def test_s5_s8_s11_proxy_rate_limit_headers_and_prod_settings(client: Asyn
     assert health.headers["X-Frame-Options"] == "DENY"
     assert "frame-ancestors 'none'" in health.headers["Content-Security-Policy"]
 
-    # Production settings fail-closed validation (S-11)
+    # Production settings fail-closed validation (S-11, BE-004)
     with pytest.raises(ValidationError):
         Settings(
             ENVIRONMENT="production",
@@ -288,6 +288,9 @@ async def test_s5_s8_s11_proxy_rate_limit_headers_and_prod_settings(client: Asyn
             DATABASE_URL="postgresql+asyncpg://app:real_pass_123@postgres:5432/mc",
             SYNC_DATABASE_URL="postgresql+psycopg2://owner:real_pass_456@postgres:5432/mc",
             S3_SECRET_ACCESS_KEY="real_s3_secret_key",
+            FRONTEND_URL="https://maancamera.in",
+            S3_PUBLIC_ENDPOINT_URL="https://maancamera.in",
+            CORS_ORIGINS=["https://maancamera.in"],
             PAYMENT_PROVIDER="razorpay",
             RAZORPAY_KEY_ID="rzp_live_1",
             RAZORPAY_KEY_SECRET="rzp_sec_1",
@@ -304,10 +307,28 @@ async def test_s5_s8_s11_proxy_rate_limit_headers_and_prod_settings(client: Asyn
             DATABASE_URL="postgresql+asyncpg://app:real_pass_123@postgres:5432/mc",
             SYNC_DATABASE_URL="postgresql+psycopg2://owner:real_pass_456@postgres:5432/mc",
             S3_SECRET_ACCESS_KEY="real_s3_secret_key",
+            FRONTEND_URL="https://maancamera.in",
+            S3_PUBLIC_ENDPOINT_URL="https://maancamera.in",
             PAYMENT_PROVIDER="razorpay",
             RAZORPAY_KEY_ID="rzp_live_1",
             RAZORPAY_KEY_SECRET="rzp_sec_1",
             RAZORPAY_WEBHOOK_SECRET="rzp_wh_1",
+        )
+
+    # Localhost FRONTEND_URL rejected in production (BE-004)
+    with pytest.raises(ValidationError):
+        Settings(
+            ENVIRONMENT="production",
+            DEBUG=False,
+            SECRET_KEY="x" * 40,
+            CSRF_SECRET="y" * 40,
+            DATABASE_URL="postgresql+asyncpg://app:real_pass_123@postgres:5432/mc",
+            SYNC_DATABASE_URL="postgresql+psycopg2://owner:real_pass_456@postgres:5432/mc",
+            S3_SECRET_ACCESS_KEY="real_s3_secret_key",
+            FRONTEND_URL="http://localhost:3000",
+            S3_PUBLIC_ENDPOINT_URL="https://maancamera.in",
+            CORS_ORIGINS=["https://maancamera.in"],
+            PAYMENT_PROVIDER="bank_transfer",
         )
 
     # Proxy-header IP rate limit isolation (S-5): 2 different IPs behind trusted proxy get independent buckets
@@ -390,3 +411,141 @@ async def test_ai2_ai9_dynamic_null_reweighting_and_db_grounding(db_session: Asy
     assert factors["budget_fit"] is None
     assert factors["location_fit"] is None
     assert "availability" not in factors
+
+
+@pytest.mark.asyncio
+async def test_p0_totp_takeover_defense_encryption_otp_bounds_and_erasure(
+    client: AsyncClient, db_session: AsyncSession, seed_users
+):
+    from datetime import date
+    from unittest.mock import AsyncMock, patch
+
+    from app.integrations.ai_runtime.ollama_client import OllamaAIProvider
+    from app.modules.bookings.models import Booking
+
+    # 1. TOTP secret stored encrypted (BE-030) and active TOTP setup gated (BE-007)
+    await client.post(
+        "/auth/login",
+        json={"email": "customer@example.com", "password": "CustomerPass@2026!"},
+    )
+    setup_res = await client.post("/auth/totp/setup", json={}, headers=csrf_headers(client))
+    assert setup_res.status_code == 200
+    secret1 = setup_res.json()["data"]["secret"]
+
+    cust = (await db_session.execute(select(User).where(User.email == "customer@example.com"))).scalar_one()
+    assert cust.totp_secret and cust.totp_secret.startswith("enc:v1:")
+    assert secret1 not in cust.totp_secret  # Never plaintext at rest
+
+    enable_res = await client.post(
+        "/auth/totp/enable",
+        json={"code": generate_totp_code(secret1)},
+        headers=csrf_headers(client),
+    )
+    assert enable_res.status_code == 200
+
+    # Stolen session without TOTP code/password CANNOT reset active TOTP (BE-007)
+    blocked_setup = await client.post("/auth/totp/setup", json={}, headers=csrf_headers(client))
+    assert blocked_setup.status_code == 403
+
+    allowed_setup = await client.post(
+        "/auth/totp/setup",
+        json={"current_code": generate_totp_code(secret1)},
+        headers=csrf_headers(client),
+    )
+    assert allowed_setup.status_code == 200
+
+    # 2. Change password rotates credentials cleanly
+    chg_res = await client.post(
+        "/auth/change-password",
+        json={"current_password": "CustomerPass@2026!", "new_password": "CustomerUpdated@2026!"},
+        headers=csrf_headers(client),
+    )
+    assert chg_res.status_code == 200
+    client.cookies.clear()
+    login_new = await client.post(
+        "/auth/login",
+        json={"email": "customer@example.com", "password": "CustomerUpdated@2026!"},
+    )
+    assert login_new.status_code == 200
+
+    # 3. Phone OTP rejects invalid phone formats and enforces atomic 5-attempt cap (BE-009)
+    bad_phone = await client.post(
+        "/auth/verify-phone/request",
+        json={"phone": "1234567890"},  # Missing +country code / invalid Indian prefix
+        headers=csrf_headers(client),
+    )
+    assert bad_phone.status_code == 400
+
+    good_otp_req = await client.post(
+        "/auth/verify-phone/request",
+        json={"phone": "+91 98220 09988"},
+        headers=csrf_headers(client),
+    )
+    assert good_otp_req.status_code == 200
+    otp_sms = [m for m in get_test_outbox() if m["event_type"] == "phone_verification"]
+    real_otp = otp_sms[-1]["code"]
+    wrong_otp = "111111" if real_otp == "000000" else "000000"
+    for _ in range(5):
+        wrong = await client.post(
+            "/auth/verify-phone/confirm",
+            json={"phone": "+919822009988", "code": wrong_otp},
+            headers=csrf_headers(client),
+        )
+        assert wrong.status_code == 400
+    exhausted = await client.post(
+        "/auth/verify-phone/confirm",
+        json={"phone": "+919822009988", "code": real_otp},
+        headers=csrf_headers(client),
+    )
+    assert exhausted.status_code == 400
+    assert "Maximum OTP verification attempts exceeded" in exhausted.text
+
+    # 4. Multi-booking erasure regression check (BE-008): 2+ historical completed bookings don't crash 500
+    prof = seed_users["professional_profile"]
+    db_session.add_all([
+        Booking(
+            customer_id=cust.id,
+            professional_id=prof.id,
+            shoot_date=date(2026, 1, 10),
+            location="Pune",
+            agreed_amount_minor=100000,
+            paid_amount_minor=100000,
+            booking_status="completed",
+            completion_status="customer_accepted",
+        ),
+        Booking(
+            customer_id=cust.id,
+            professional_id=prof.id,
+            shoot_date=date(2026, 2, 12),
+            location="Mumbai",
+            agreed_amount_minor=100000,
+            paid_amount_minor=100000,
+            booking_status="cancelled",
+            completion_status="pending",
+        ),
+    ])
+    await db_session.commit()
+
+    # Empty password rejected; valid password erases cleanly despite 2 historical bookings
+    no_pw_del = await client.request(
+        "DELETE",
+        "/users/me",
+        json={"confirm_phrase": "DELETE"},
+        headers=csrf_headers(client),
+    )
+    assert no_pw_del.status_code == 401
+
+    ok_del = await client.request(
+        "DELETE",
+        "/users/me",
+        json={"confirm_phrase": "DELETE", "password": "CustomerUpdated@2026!"},
+        headers=csrf_headers(client),
+    )
+    assert ok_del.status_code == 200
+
+    # 5. AI review summary fallback never fabricates positive feedback when Ollama is down (BE2-6)
+    ollama = OllamaAIProvider()
+    with patch("httpx.AsyncClient.post", new=AsyncMock(side_effect=RuntimeError("Ollama offline"))):
+        summary = await ollama.summarize_reviews(["Nice photos"])
+        assert summary["highlights"] == []
+        assert "unavailable" in summary["summary"].lower()

@@ -44,17 +44,60 @@ services:
   # ============================================================================
   # 3. OBJECT STORAGE: SeaweedFS (Apache-2.0 S3-Compatible Storage)
   # ============================================================================
+  seaweedfs_config:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: maancamera_seaweedfs_config
+    restart: "no"
+    command: ["python", "/scripts/seaweedfs_init.py", "write-config", "/etc/seaweedfs/s3.json"]
+    environment:
+      - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:-maancamera_s3_admin}
+      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:-maancamera_s3_secret_key_dev}
+      - S3_BUCKET_PUBLIC_PORTFOLIOS=${S3_BUCKET_PUBLIC_PORTFOLIOS:-mc-public-portfolios}
+    volumes:
+      - seaweedfs_config:/etc/seaweedfs
+      - ./infra/scripts:/scripts:ro
+    networks:
+      - maancamera_net
+
   seaweedfs:
     image: chrislusf/seaweedfs:3.79
     container_name: maancamera_seaweedfs
     restart: unless-stopped
-    command: "server -dir=/data -s3 -s3.port=8333 -filer -ip=seaweedfs"
+    command: "server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -filer -ip=seaweedfs"
     ports:
       - "8333:8333"
       - "9333:9333"
       - "8888:8888"
     volumes:
       - seaweedfs_data:/data
+      - seaweedfs_config:/etc/seaweedfs:ro
+    depends_on:
+      seaweedfs_config:
+        condition: service_completed_successfully
+    networks:
+      - maancamera_net
+
+  seaweedfs_init:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: maancamera_seaweedfs_init
+    restart: "no"
+    command: ["python", "/scripts/seaweedfs_init.py", "init-buckets"]
+    environment:
+      - S3_ENDPOINT_URL=http://seaweedfs:8333
+      - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:-maancamera_s3_admin}
+      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:-maancamera_s3_secret_key_dev}
+      - S3_BUCKET_PUBLIC_PORTFOLIOS=${S3_BUCKET_PUBLIC_PORTFOLIOS:-mc-public-portfolios}
+      - S3_BUCKET_PRIVATE_UPLOADS=${S3_BUCKET_PRIVATE_UPLOADS:-mc-private-originals}
+      - S3_REGION=${S3_REGION:-ap-south-1}
+    volumes:
+      - ./infra/scripts:/scripts:ro
+    depends_on:
+      seaweedfs:
+        condition: service_started
     networks:
       - maancamera_net
 
@@ -133,8 +176,8 @@ services:
         condition: service_completed_successfully
       valkey:
         condition: service_healthy
-      seaweedfs:
-        condition: service_started
+      seaweedfs_init:
+        condition: service_completed_successfully
     networks:
       - maancamera_net
 
@@ -198,6 +241,7 @@ services:
 volumes:
   postgres_data:
   valkey_data:
+  seaweedfs_config:
   seaweedfs_data:
   ollama_models:
 

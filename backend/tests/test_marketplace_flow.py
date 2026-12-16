@@ -7,6 +7,7 @@ import uuid
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.modules.payments.service import compute_mock_signature
@@ -177,6 +178,32 @@ async def test_full_marketplace_lifecycle(client: AsyncClient, seed_users):
         json={"email": "customer@example.com", "password": "CustomerPass@2026!"},
         headers=csrf_headers(client),
     )
+    # Completion blocked while balance remains unpaid (BE-016 / T-09)
+    premature_comp = await client.post(f"/bookings/{booking_id}/complete", headers=csrf_headers(client))
+    assert premature_comp.status_code == 400
+
+    # Pay remaining balance (3500000) before completion
+    bal_order = await client.post(
+        "/payments/create-order",
+        json={"booking_id": booking_id, "payment_type": "balance"},
+        headers=csrf_headers(client),
+    )
+    assert bal_order.status_code == 201
+    bal_data = bal_order.json()["data"]
+    assert bal_data["amount_minor"] == 3500000
+    bal_pid = f"pay_bal_{uuid.uuid4().hex[:10]}"
+    bal_sig = compute_mock_signature(bal_data["provider_order_id"], bal_pid)
+    bal_verify = await client.post(
+        "/payments/verify",
+        json={
+            "payment_id": bal_data["payment_id"],
+            "provider_payment_id": bal_pid,
+            "provider_signature": bal_sig,
+        },
+        headers=csrf_headers(client),
+    )
+    assert bal_verify.status_code == 200
+
     comp_res = await client.post(f"/bookings/{booking_id}/complete", headers=csrf_headers(client))
     assert comp_res.status_code == 200
     assert comp_res.json()["data"]["booking_status"] == "completed"
@@ -229,3 +256,199 @@ async def test_full_marketplace_lifecycle(client: AsyncClient, seed_users):
     )
     assert ai_res.status_code == 200
     assert ai_res.json()["data"]["total_matches"] >= 1
+
+
+@pytest.mark.asyncio
+async def test_quotations_min_advance_expiry_reject_withdraw_and_enquiry_isolation(
+    client: AsyncClient, db_session: AsyncSession, seed_users
+):
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import select
+
+    from app.core.security import hash_password
+    from app.modules.identity.models import User
+    from app.modules.professionals.models import ProfessionalProfile
+    from app.modules.quotations.models import Quotation
+
+    cat = seed_users["category"]
+    pro1 = seed_users["professional_profile"]
+
+    pro2_user = User(
+        email="pro2.quote@example.com",
+        password_hash=hash_password("Pro2Pass@2026!"),
+        full_name="Second Studio Owner",
+        role="professional",
+    )
+    db_session.add(pro2_user)
+    await db_session.flush()
+    pro2 = ProfessionalProfile(
+        owner_user_id=pro2_user.id,
+        display_name="Second Studio",
+        slug=f"second-studio-{uuid.uuid4().hex[:6]}",
+        base_city="Pune",
+        state="Maharashtra",
+        profile_visibility="public",
+        onboarding_completed=True,
+    )
+    db_session.add(pro2)
+    await db_session.commit()
+
+    await client.post("/auth/login", json={"email": "customer@example.com", "password": "CustomerPass@2026!"})
+    enq_res = await client.post(
+        "/enquiries",
+        json={
+            "category_id": str(cat.id),
+            "title": "Multi-pro Quote Isolation Shoot",
+            "description": "Compare quotes from two studios.",
+            "location": "Pune",
+            "city": "Pune",
+            "professional_ids": [str(pro1.id), str(pro2.id), str(pro1.id)],
+        },
+        headers=csrf_headers(client),
+    )
+    assert enq_res.status_code == 201
+    enq_data = enq_res.json()["data"]
+    assert len(enq_data["recipients"]) == 2  # Deduplicated (BE-019)
+    enq_id = enq_data["id"]
+
+    # Non-existent category returns 404 cleanly instead of 500
+    bad_enq = await client.post(
+        "/enquiries",
+        json={
+            "category_id": str(uuid.uuid4()),
+            "title": "Bad cat",
+            "description": "Testing 404 validation",
+            "location": "Pune",
+            "city": "Pune",
+            "professional_ids": [str(pro1.id)],
+        },
+        headers=csrf_headers(client),
+    )
+    assert bad_enq.status_code == 404
+
+    # Pro1 sees ONLY their own recipient row (BE-018)
+    await client.post(
+        "/auth/login",
+        json={"email": "pro@example.com", "password": "ProPass@2026!"},
+        headers=csrf_headers(client),
+    )
+    pro1_enq = await client.get(f"/enquiries/{enq_id}")
+    assert pro1_enq.status_code == 200
+    assert [r["professional_id"] for r in pro1_enq.json()["data"]["recipients"]] == [str(pro1.id)]
+
+    # Below MIN_ADVANCE_PERCENT (10%) is rejected (BE-016)
+    low_adv = await client.post(
+        "/quotations",
+        json={
+            "enquiry_id": enq_id,
+            "total_amount_minor": 1000000,
+            "advance_amount_minor": 50000,
+            "scope_of_work": "Too low advance",
+        },
+        headers=csrf_headers(client),
+    )
+    assert low_adv.status_code == 400
+
+    # Pro1 sends valid quote -> customer rejects it -> Pro1 sends new quote -> Pro1 withdraws it
+    q1 = await client.post(
+        "/quotations",
+        json={
+            "enquiry_id": enq_id,
+            "total_amount_minor": 1000000,
+            "advance_amount_minor": 200000,
+            "scope_of_work": "Initial package",
+        },
+        headers=csrf_headers(client),
+    )
+    assert q1.status_code == 201
+    q1_id = q1.json()["data"]["id"]
+
+    await client.post(
+        "/auth/login",
+        json={"email": "customer@example.com", "password": "CustomerPass@2026!"},
+        headers=csrf_headers(client),
+    )
+    rej = await client.post(f"/quotations/{q1_id}/reject", headers=csrf_headers(client))
+    assert rej.status_code == 200
+    assert rej.json()["data"]["status"] == "rejected"
+
+    await client.post(
+        "/auth/login",
+        json={"email": "pro@example.com", "password": "ProPass@2026!"},
+        headers=csrf_headers(client),
+    )
+    q_exp = await client.post(
+        "/quotations",
+        json={
+            "enquiry_id": enq_id,
+            "total_amount_minor": 900000,
+            "advance_amount_minor": 150000,
+            "scope_of_work": "Expired quote test",
+        },
+        headers=csrf_headers(client),
+    )
+    assert q_exp.status_code == 201
+    q_exp_id = q_exp.json()["data"]["id"]
+    q_exp_row = (await db_session.execute(select(Quotation).where(Quotation.id == uuid.UUID(q_exp_id)))).scalar_one()
+    q_exp_row.valid_until = datetime.now(UTC) - timedelta(hours=1)
+    await db_session.commit()
+
+    await client.post(
+        "/auth/login",
+        json={"email": "customer@example.com", "password": "CustomerPass@2026!"},
+        headers=csrf_headers(client),
+    )
+    acc_exp = await client.post(f"/quotations/{q_exp_id}/accept", headers=csrf_headers(client))
+    assert acc_exp.status_code == 400  # Expired quote cannot be accepted (BE-005)
+
+    # Pro1 withdraws expired quote; Pro1 creates valid winner quote while Pro2 also quotes
+    await client.post(
+        "/auth/login",
+        json={"email": "pro@example.com", "password": "ProPass@2026!"},
+        headers=csrf_headers(client),
+    )
+    wd = await client.post(f"/quotations/{q_exp_id}/withdraw", headers=csrf_headers(client))
+    assert wd.status_code == 200
+    assert wd.json()["data"]["status"] == "rejected"
+
+    q_win = await client.post(
+        "/quotations",
+        json={
+            "enquiry_id": enq_id,
+            "total_amount_minor": 950000,
+            "advance_amount_minor": 200000,
+            "scope_of_work": "Winning quote",
+        },
+        headers=csrf_headers(client),
+    )
+    assert q_win.status_code == 201
+    q_win_id = q_win.json()["data"]["id"]
+
+    await client.post(
+        "/auth/login",
+        json={"email": "pro2.quote@example.com", "password": "Pro2Pass@2026!"},
+        headers=csrf_headers(client),
+    )
+    q_sib = await client.post(
+        "/quotations",
+        json={
+            "enquiry_id": enq_id,
+            "total_amount_minor": 980000,
+            "advance_amount_minor": 200000,
+            "scope_of_work": "Sibling quote",
+        },
+        headers=csrf_headers(client),
+    )
+    assert q_sib.status_code == 201
+    q_sib_id = q_sib.json()["data"]["id"]
+
+    await client.post(
+        "/auth/login",
+        json={"email": "customer@example.com", "password": "CustomerPass@2026!"},
+        headers=csrf_headers(client),
+    )
+    win_acc = await client.post(f"/quotations/{q_win_id}/accept", headers=csrf_headers(client))
+    assert win_acc.status_code == 200
+    sib_acc = await client.post(f"/quotations/{q_sib_id}/accept", headers=csrf_headers(client))
+    assert sib_acc.status_code == 400  # Sibling auto-rejected when winner accepted (BE-005)

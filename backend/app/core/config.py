@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     )
 
     # Core Environment
-    ENVIRONMENT: str = "development"
+    ENVIRONMENT: Literal["development", "test", "staging", "production"] = "development"
     DEBUG: bool = True
     APP_NAME: str = "MaanCamera"
     APP_DOMAIN: str = "localhost"
@@ -77,6 +77,7 @@ class Settings(BaseSettings):
     # Marketplace Money Defaults (configurable pending CA / accountant sign-off)
     PLATFORM_COMMISSION_BPS: int = 1000  # 10.00%
     DEFAULT_ADVANCE_PERCENT: int = 25
+    MIN_ADVANCE_PERCENT: int = 10
     PAYOUT_HOLD_HOURS_AFTER_COMPLETION: int = 48
 
     # Valkey / Cache
@@ -111,31 +112,43 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_security(self) -> "Settings":
-        if self.ENVIRONMENT == "production":
+        if self.ENVIRONMENT in ("staging", "production"):
             if self.DEBUG:
-                raise ValueError("DEBUG=True is forbidden in production environment.")
+                raise ValueError(f"DEBUG=True is forbidden in {self.ENVIRONMENT} environment.")
             if self.SECRET_KEY.startswith("dev_") or len(self.SECRET_KEY) < 32:
-                raise ValueError("Insecure default SECRET_KEY detected in production environment.")
+                raise ValueError(f"Insecure default SECRET_KEY detected in {self.ENVIRONMENT} environment.")
             if self.CSRF_SECRET.startswith("dev_") or len(self.CSRF_SECRET) < 32:
-                raise ValueError("Insecure default CSRF_SECRET detected in production environment.")
+                raise ValueError(f"Insecure default CSRF_SECRET detected in {self.ENVIRONMENT} environment.")
             if "*" in self.CORS_ORIGINS:
-                raise ValueError("Wildcard CORS_ORIGINS is forbidden with credentialed sessions in production.")
+                raise ValueError("Wildcard CORS_ORIGINS is forbidden with credentialed sessions in staging/production.")
             if (
                 "maancamera_local_dev_password" in self.DATABASE_URL
                 or "maancamera_local_dev_password" in self.SYNC_DATABASE_URL
                 or "maancamera_app_dev_password" in self.DATABASE_URL
             ):
-                raise ValueError("Default database credentials are forbidden in production environment.")
+                raise ValueError(f"Default database credentials are forbidden in {self.ENVIRONMENT} environment.")
             if self.S3_SECRET_ACCESS_KEY == "maancamera_s3_secret_key_dev":
-                raise ValueError("Default S3 secret key is forbidden in production environment.")
+                raise ValueError(f"Default S3 secret key is forbidden in {self.ENVIRONMENT} environment.")
             if self.PAYMENT_PROVIDER == "mock":
-                raise ValueError("PAYMENT_PROVIDER=mock is forbidden in production environment.")
+                raise ValueError(f"PAYMENT_PROVIDER=mock is forbidden in {self.ENVIRONMENT} environment.")
             if self.PAYMENT_PROVIDER not in ("razorpay", "bank_transfer"):
-                raise ValueError("PAYMENT_PROVIDER in production must be 'razorpay' or 'bank_transfer'.")
+                raise ValueError("PAYMENT_PROVIDER must be 'razorpay' or 'bank_transfer' in staging/production.")
             if self.PAYMENT_PROVIDER == "razorpay" and (
                 not self.RAZORPAY_KEY_ID or not self.RAZORPAY_KEY_SECRET or not self.RAZORPAY_WEBHOOK_SECRET
             ):
-                raise ValueError("Razorpay keys and webhook secret must be configured in production.")
+                raise ValueError("Razorpay keys and webhook secret must be configured.")
+            if self.ENVIRONMENT == "production":
+                for label, url_val in (
+                    ("FRONTEND_URL", self.FRONTEND_URL),
+                    ("S3_PUBLIC_ENDPOINT_URL", self.S3_PUBLIC_ENDPOINT_URL),
+                ):
+                    lower = url_val.strip().lower()
+                    if not lower.startswith("https://") or "localhost" in lower or "127.0.0.1" in lower:
+                        raise ValueError(f"{label} must be a non-localhost https:// URL in production.")
+                for origin in self.CORS_ORIGINS:
+                    low_origin = origin.strip().lower()
+                    if not low_origin.startswith("https://") or "localhost" in low_origin or "127.0.0.1" in low_origin:
+                        raise ValueError("CORS_ORIGINS entries must be non-localhost https:// URLs in production.")
             self.COOKIE_SECURE = True
         return self
 

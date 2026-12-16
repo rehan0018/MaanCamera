@@ -52,6 +52,10 @@ class RefundRequest(BaseModel):
     reason: str = Field(..., min_length=5, max_length=500)
 
 
+class BankTransferConfirmRequest(BaseModel):
+    reference_id: str = Field(..., min_length=3, max_length=120)
+
+
 class RefundResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

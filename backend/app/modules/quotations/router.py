@@ -2,10 +2,11 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.rate_limit import get_user_or_ip_key, limiter
 from app.core.responses import success_response
 from app.modules.bookings.schemas import BookingResponse
 from app.modules.bookings.service import BookingService
@@ -42,7 +43,9 @@ async def get_enquiry_quotations(
 
 
 @router.post("/quotations", status_code=status.HTTP_201_CREATED)
+@limiter.limit("30/hour", key_func=get_user_or_ip_key)
 async def create_quotation(
+    request: Request,
     req: QuotationCreateRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -82,3 +85,25 @@ async def accept_quotation(
             "booking": serialized_bookings[0].model_dump(mode="json") if serialized_bookings else BookingResponse.model_validate(booking).model_dump(mode="json"),
         }
     )
+
+
+@router.post("/quotations/{id}/reject")
+async def reject_quotation(
+    id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    quotation = await QuotationService.reject_quotation(db, id, current_user)
+    serialized = await QuotationService.serialize_quotations(db, [quotation])
+    return success_response(data=serialized[0].model_dump(mode="json"))
+
+
+@router.post("/quotations/{id}/withdraw")
+async def withdraw_quotation(
+    id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    quotation = await QuotationService.withdraw_quotation(db, id, current_user)
+    serialized = await QuotationService.serialize_quotations(db, [quotation])
+    return success_response(data=serialized[0].model_dump(mode="json"))

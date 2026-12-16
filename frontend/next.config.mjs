@@ -20,6 +20,24 @@ const s3Origin = (() => {
   }
 })();
 
+const s3RemotePatterns = (() => {
+  try {
+    const parsed = new URL(s3Origin);
+    if (!parsed.hostname || parsed.hostname === "localhost") {
+      return [];
+    }
+    return [
+      {
+        protocol: parsed.protocol.replace(":", ""),
+        hostname: parsed.hostname,
+        ...(parsed.port ? { port: parsed.port } : {}),
+      },
+    ];
+  } catch {
+    return [];
+  }
+})();
+
 const cspDirectives = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com",
@@ -57,6 +75,7 @@ const nextConfig = {
         protocol: "https",
         hostname: "images.unsplash.com",
       },
+      ...s3RemotePatterns,
     ],
   },
   async headers() {

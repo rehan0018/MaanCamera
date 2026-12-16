@@ -111,18 +111,23 @@ def register_after_commit(db: AsyncSession, callback: Callable[[], Any]) -> None
     callbacks.append(callback)
 
 
+async def commit_and_dispatch(session: AsyncSession) -> None:
+    """Commit active transaction cleanly before response/exit and execute queued post-commit callbacks."""
+    if session.in_transaction():
+        await session.commit()
+    callbacks = session.sync_session.info.pop("after_commit_callbacks", [])
+    for cb in callbacks:
+        res = cb()
+        if inspect.isawaitable(res):
+            await res
+
+
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
     """FastAPI dependency enforcing one transaction per request with auto-commit/rollback."""
     async with AsyncSessionLocal() as session:
         try:
             yield session
-            if session.in_transaction():
-                await session.commit()
-            callbacks = session.sync_session.info.pop("after_commit_callbacks", [])
-            for cb in callbacks:
-                res = cb()
-                if inspect.isawaitable(res):
-                    await res
+            await commit_and_dispatch(session)
         except Exception:
             session.sync_session.info.pop("after_commit_callbacks", None)
             if session.in_transaction():

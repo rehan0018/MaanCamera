@@ -13,8 +13,8 @@ export default function RegisterPage() {
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
-  const [acceptTerms, setAcceptTerms] = useState(true);
-  const [acceptPrivacy, setAcceptPrivacy] = useState(true);
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [acceptPrivacy, setAcceptPrivacy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -144,12 +144,24 @@ export default function RegisterPage() {
           </div>
 
           <div className="space-y-2 text-[11px] text-gray-300">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={acceptTerms} onChange={(e) => setAcceptTerms(e.target.checked)} />
+            <label htmlFor="accept-terms-checkbox" className="flex items-center gap-2 cursor-pointer">
+              <input
+                id="accept-terms-checkbox"
+                type="checkbox"
+                required
+                checked={acceptTerms}
+                onChange={(e) => setAcceptTerms(e.target.checked)}
+              />
               <span>I accept the <Link href="/terms" className="text-[#FF5E1E] underline">Terms of Service</Link></span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={acceptPrivacy} onChange={(e) => setAcceptPrivacy(e.target.checked)} />
+            <label htmlFor="accept-privacy-checkbox" className="flex items-center gap-2 cursor-pointer">
+              <input
+                id="accept-privacy-checkbox"
+                type="checkbox"
+                required
+                checked={acceptPrivacy}
+                onChange={(e) => setAcceptPrivacy(e.target.checked)}
+              />
               <span>I consent under the <Link href="/privacy" className="text-[#FF5E1E] underline">DPDPA 2023 Privacy Policy</Link></span>
             </label>
           </div>

@@ -85,10 +85,13 @@ SAMPLE_BODIES: dict[str, dict] = {
         "advance_amount_minor": 100000,
         "scope_of_work": "Revised scope of work for event",
     },
+    "/api/v1/quotations/{id}/reject": {},
+    "/api/v1/quotations/{id}/withdraw": {},
     "/api/v1/bookings/{id}/status": {"booking_status": "confirmed"},
     "/api/v1/bookings/{id}/cancel": {"cancellation_reason": "Plan changed"},
     "/api/v1/payments/create-order": {"booking_id": str(uuid.uuid4())},
     "/api/v1/payments/{payment_id}/refund": {"amount_minor": 10000, "reason": "Cancellation refund"},
+    "/api/v1/payments/{payment_id}/admin-confirm": {"reference_id": "UTR1234567890"},
     "/api/v1/payments/verify": {
         "payment_id": str(uuid.uuid4()),
         "provider_payment_id": "pay_123",
@@ -112,9 +115,14 @@ SAMPLE_BODIES: dict[str, dict] = {
     "/api/v1/ai/reviews/summarize": {"professional_id": str(uuid.uuid4())},
     "/api/v1/auth/verify-phone/request": {"phone": "+919876543210"},
     "/api/v1/auth/verify-phone/confirm": {"code": "123456"},
+    "/api/v1/auth/change-password": {
+        "current_password": "OldPassword@123",
+        "new_password": "NewPassword@123",
+    },
+    "/api/v1/auth/totp/setup": {},
     "/api/v1/auth/totp/enable": {"code": "123456"},
     "/api/v1/auth/totp/disable": {"code": "123456"},
-    "/api/v1/users/me": {"confirm_phrase": "DELETE"},
+    "/api/v1/users/me": {"confirm_phrase": "DELETE", "password": "CustomerPass@2026!"},
 }
 
 
@@ -184,6 +192,8 @@ async def test_customer_role_cannot_invoke_professional_routes(client: AsyncClie
         ("GET", "/admin/verifications", None),
         ("GET", "/admin/reports", None),
         ("GET", "/admin/reviews", None),
+        ("POST", f"/payments/{uuid.uuid4()}/refund", SAMPLE_BODIES["/api/v1/payments/{payment_id}/refund"]),
+        ("POST", f"/payments/{uuid.uuid4()}/admin-confirm", SAMPLE_BODIES["/api/v1/payments/{payment_id}/admin-confirm"]),
         ("POST", "/quotations", SAMPLE_BODIES["/api/v1/quotations"]),
         ("POST", "/media/upload-url", SAMPLE_BODIES["/api/v1/media/upload-url"]),
         (

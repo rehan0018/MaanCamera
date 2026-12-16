@@ -192,6 +192,9 @@ async def test_sec06_config_supports_non_razorpay_prod_without_razorpay_keys():
         DATABASE_URL="postgresql+asyncpg://maancamera_app:real_prod_pw@postgres:5432/mc",
         SYNC_DATABASE_URL="postgresql+psycopg2://maancamera:real_owner_pw@postgres:5432/mc",
         S3_SECRET_ACCESS_KEY="real_s3_prod_key",
+        FRONTEND_URL="https://maancamera.in",
+        S3_PUBLIC_ENDPOINT_URL="https://maancamera.in",
+        CORS_ORIGINS=["https://maancamera.in"],
         PAYMENT_PROVIDER="bank_transfer",
     )
     assert prod_bank.PAYMENT_PROVIDER == "bank_transfer"
@@ -345,10 +348,22 @@ async def test_payments_razorpay_order_duplicates_webhooks_refund_and_ledger(
     await db_session.refresh(pay_row)
     assert pay_row.payment_status == "captured"
 
-    # Cancel booking -> Customer issues partial refund -> Over-refund rejected -> Summary includes ledger
+    # Cancel booking -> Customer CANNOT self-refund (BE-001) -> Admin issues partial refund -> Over-refund rejected -> Summary includes ledger
     await client.post(
         f"/bookings/{booking_id}/cancel",
         json={"cancellation_reason": "Schedule postponed"},
+        headers=csrf_headers(client),
+    )
+    cust_ref = await client.post(
+        f"/payments/{pay_row.id}/refund",
+        json={"amount_minor": 100000, "reason": "Customer self refund blocked"},
+        headers=csrf_headers(client),
+    )
+    assert cust_ref.status_code == 403
+
+    await client.post(
+        "/auth/login",
+        json={"email": "admin@example.com", "password": "AdminPass@2026!"},
         headers=csrf_headers(client),
     )
     ref1 = await client.post(
@@ -373,5 +388,150 @@ async def test_payments_razorpay_order_duplicates_webhooks_refund_and_ledger(
     assert {"payment_captured", "platform_commission", "payout_hold", "refund_issued"} <= entry_types
 
     # Admin review moderation rejects non-admins (SEC-04)
+    await client.post(
+        "/auth/login",
+        json={"email": "customer@example.com", "password": "CustomerPass@2026!"},
+        headers=csrf_headers(client),
+    )
     rev_check = await client.get("/admin/reviews")
     assert rev_check.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_p0_cancelled_capture_overcapture_and_bank_transfer_confirm(
+    client: AsyncClient, db_session: AsyncSession, seed_users
+):
+    from app.modules.bookings.models import Booking
+    from app.modules.quotations.models import Quotation
+
+    cat = seed_users["category"]
+    prof_profile = seed_users["professional_profile"]
+
+    await client.post("/auth/login", json={"email": "customer@example.com", "password": "CustomerPass@2026!"})
+    enq = await client.post(
+        "/enquiries",
+        json={
+            "category_id": str(cat.id),
+            "title": "Bank Transfer & Cancelled Capture Test",
+            "description": "Verify BE-002, BE-003, and BE-012.",
+            "location": "Pune",
+            "city": "Pune",
+            "professional_ids": [str(prof_profile.id)],
+        },
+        headers=csrf_headers(client),
+    )
+    enq_id = enq.json()["data"]["id"]
+
+    await client.post(
+        "/auth/login",
+        json={"email": "pro@example.com", "password": "ProPass@2026!"},
+        headers=csrf_headers(client),
+    )
+    quot = await client.post(
+        "/quotations",
+        json={
+            "enquiry_id": enq_id,
+            "total_amount_minor": 400000,
+            "advance_amount_minor": 100000,
+            "scope_of_work": "Commercial shoot package",
+        },
+        headers=csrf_headers(client),
+    )
+    quot_id = quot.json()["data"]["id"]
+
+    await client.post(
+        "/auth/login",
+        json={"email": "customer@example.com", "password": "CustomerPass@2026!"},
+        headers=csrf_headers(client),
+    )
+    acc = await client.post(f"/quotations/{quot_id}/accept", headers=csrf_headers(client))
+    bk_id = uuid.UUID(acc.json()["data"]["booking"]["id"])
+
+    # Create bank_transfer order -> confirm via admin endpoint (BE-012)
+    orig_provider = settings.PAYMENT_PROVIDER
+    settings.PAYMENT_PROVIDER = "bank_transfer"
+    try:
+        bt_ord = await client.post(
+            "/payments/create-order",
+            json={"booking_id": str(bk_id), "payment_type": "advance"},
+            headers=csrf_headers(client),
+        )
+        assert bt_ord.status_code == 201
+        bt_pay_id = bt_ord.json()["data"]["payment_id"]
+        assert bt_ord.json()["data"]["provider"] == "bank_transfer"
+
+        # Single active pending order constraint blocks simultaneous duplicate balance order (BE-003)
+        dup_pend = await client.post(
+            "/payments/create-order",
+            json={"booking_id": str(bk_id), "payment_type": "balance"},
+            headers=csrf_headers(client),
+        )
+        assert dup_pend.status_code == 409
+
+        await client.post(
+            "/auth/login",
+            json={"email": "admin@example.com", "password": "AdminPass@2026!"},
+            headers=csrf_headers(client),
+        )
+        conf_res = await client.post(
+            f"/payments/{bt_pay_id}/admin-confirm",
+            json={"reference_id": "HDFC-UTR-99887766"},
+            headers=csrf_headers(client),
+        )
+        assert conf_res.status_code == 200
+        assert conf_res.json()["data"]["payment_status"] == "captured"
+    finally:
+        settings.PAYMENT_PROVIDER = orig_provider
+
+    # Cancelled booking receiving late captured webhook does not return 400 retry storm (BE-002)
+    await client.post(
+        "/auth/login",
+        json={"email": "customer@example.com", "password": "CustomerPass@2026!"},
+        headers=csrf_headers(client),
+    )
+    bal_ord = await client.post(
+        "/payments/create-order",
+        json={"booking_id": str(bk_id), "payment_type": "balance"},
+        headers=csrf_headers(client),
+    )
+    assert bal_ord.status_code == 201
+    bal_order_id = bal_ord.json()["data"]["provider_order_id"]
+
+    # Create another booking on cancelled status and fire payment.captured webhook to simulate late gateway settle
+    pay2 = Payment(
+        booking_id=bk_id,
+        provider="mock",
+        provider_order_id=f"ord_cancelled_{uuid.uuid4().hex[:8]}",
+        amount_minor=100000,
+        payment_status="pending",
+        payment_type="balance",
+    )
+    db_session.add(pay2)
+    bk_row = await db_session.get(Booking, bk_id)
+    assert bk_row is not None
+    bk_row.booking_status = "cancelled"
+    await db_session.commit()
+
+    cap_evt = json.dumps({
+        "id": f"evt_late_cancel_{uuid.uuid4().hex[:6]}",
+        "event": "payment.captured",
+        "payload": {
+            "payment": {
+                "entity": {
+                    "id": f"pay_late_{uuid.uuid4().hex[:8]}",
+                    "order_id": bal_order_id,
+                    "amount": 300000,
+                    "status": "captured",
+                }
+            }
+        },
+    })
+    sig = hmac.new(settings.SECRET_KEY.encode("utf-8"), cap_evt.encode("utf-8"), hashlib.sha256).hexdigest()
+    wh_res = await client.post(
+        "/payments/webhooks/mock",
+        content=cap_evt,
+        headers={"X-Mock-Signature": sig, "Content-Type": "application/json"},
+    )
+    assert wh_res.status_code == 200
+    assert (await db_session.get(Booking, bk_id)).booking_status == "cancelled"
+    _ = Quotation  # keep static analyzer happy

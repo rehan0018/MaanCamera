@@ -5,17 +5,20 @@ import contextlib
 import io
 import logging
 import uuid
-from datetime import UTC, datetime
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 
 from celery import Celery
 from PIL import Image, ImageOps
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, delete, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
 from app.core.database import apply_rls_context
 from app.integrations.storage.s3 import storage_service
-from app.modules.portfolios.models import MediaAsset
+from app.modules.portfolios.models import MediaAsset, Project
 
 logger = logging.getLogger("maancamera_workers")
 
@@ -61,8 +64,24 @@ celery_app.conf.update(
             "task": "tasks.expire_stale_quotations",
             "schedule": 3600.0,
         },
+        "cleanup-expired-auth-daily": {
+            "task": "tasks.cleanup_expired_auth_records",
+            "schedule": 86400.0,
+        },
     },
 )
+
+
+@contextlib.asynccontextmanager
+async def _async_worker_session() -> AsyncIterator[AsyncSession]:
+    """Create a NullPool async engine per Celery asyncio.run invocation (BE-013)."""
+    engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool, echo=False)
+    session_factory = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+    try:
+        async with session_factory() as session:
+            yield session
+    finally:
+        await engine.dispose()
 
 
 def validate_and_sanitize_image(
@@ -201,12 +220,19 @@ def process_uploaded_media(asset_id: str, storage_key: str) -> dict[str, object]
 
         try:
             result = process_media_asset_with_storage(asset, storage_key, s3)
+            if asset.visibility == "public":
+                project = session.get(Project, asset.project_id)
+                if project and project.cover_asset_id is None:
+                    project.cover_asset_id = asset.id
             session.commit()
             return result
         except Exception as exc:
             logger.exception(f"Media validation failed for asset {asset_id}: {exc}")
             asset.processing_status = "failed"
             asset.public_url = None
+            project = session.get(Project, asset.project_id)
+            if project and project.cover_asset_id == asset.id:
+                project.cover_asset_id = None
             session.commit()
             with contextlib.suppress(Exception):
                 s3.delete_object(Bucket=source_bucket, Key=storage_key)
@@ -218,11 +244,11 @@ def process_uploaded_media(asset_id: str, storage_key: str) -> dict[str, object]
 @celery_app.task(name="tasks.reconcile_stale_payments")
 def reconcile_stale_payments(older_than_minutes: int = 15, limit: int = 50) -> dict[str, object]:
     """Scheduled/async reconciliation task verifying pending Razorpay orders against gateway API."""
-    from app.core.database import AsyncSessionLocal
     from app.modules.payments.service import PaymentService
 
     async def _run() -> dict[str, object]:
-        async with AsyncSessionLocal() as session:
+        async with _async_worker_session() as session:
+            await apply_rls_context(session, role="system")
             summary = await PaymentService.reconcile_pending_payments(
                 session, older_than_minutes=older_than_minutes, limit=limit
             )
@@ -235,11 +261,10 @@ def reconcile_stale_payments(older_than_minutes: int = 15, limit: int = 50) -> d
 @celery_app.task(name="tasks.expire_stale_quotations")
 def expire_stale_quotations(limit: int = 200) -> dict[str, int]:
     """Scheduled task expiring open quotations whose valid_until timestamp has passed."""
-    from app.core.database import AsyncSessionLocal
     from app.modules.quotations.models import Quotation
 
     async def _run() -> dict[str, int]:
-        async with AsyncSessionLocal() as session:
+        async with _async_worker_session() as session:
             await apply_rls_context(session, role="system")
             now = datetime.now(UTC)
             stmt = (
@@ -252,5 +277,39 @@ def expire_stale_quotations(limit: int = 200) -> dict[str, int]:
                 q.status = "expired"
             await session.commit()
             return {"expired_count": len(stale)}
+
+    return asyncio.run(_run())
+
+
+@celery_app.task(name="tasks.cleanup_expired_auth_records")
+def cleanup_expired_auth_records() -> dict[str, int]:
+    """Purge stale expired/used IdentityToken and expired/revoked UserSession records (BE-035)."""
+    from app.modules.identity.models import IdentityToken, UserSession
+
+    async def _run() -> dict[str, int]:
+        async with _async_worker_session() as session:
+            await apply_rls_context(session, role="system")
+            cutoff = datetime.now(UTC) - timedelta(days=7)
+            tok_res = await session.execute(
+                delete(IdentityToken).where(
+                    or_(
+                        IdentityToken.expires_at < cutoff,
+                        IdentityToken.used_at < cutoff,
+                    )
+                )
+            )
+            sess_res = await session.execute(
+                delete(UserSession).where(
+                    or_(
+                        UserSession.expires_at < cutoff,
+                        UserSession.revoked_at < cutoff,
+                    )
+                )
+            )
+            await session.commit()
+            return {
+                "deleted_tokens": int(getattr(tok_res, "rowcount", 0) or 0),
+                "deleted_sessions": int(getattr(sess_res, "rowcount", 0) or 0),
+            }
 
     return asyncio.run(_run())

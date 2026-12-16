@@ -627,10 +627,16 @@ export const api = {
     apiFetch<MessageResult>("/auth/password-reset/request", { method: "POST", body: JSON.stringify(data) }),
   confirmPasswordReset: (data: ApiSchemas["PasswordResetConfirmRequest"]) =>
     apiFetch<MessageResult>("/auth/password-reset/confirm", { method: "POST", body: JSON.stringify(data) }),
+  changePassword: (data: ApiSchemas["ChangePasswordRequest"]) =>
+    apiFetch<MessageResult>("/auth/change-password", { method: "POST", body: JSON.stringify(data) }),
   listSessions: () => apiFetch<UserSessionItem[]>("/auth/sessions"),
   revokeSession: (sessionId: string) =>
     apiFetch<MessageResult>(`/auth/sessions/${sessionId}`, { method: "DELETE" }),
-  setupTotp: () => apiFetch<{ secret: string; otpauth_uri: string }>("/auth/totp/setup", { method: "POST" }),
+  setupTotp: (data?: ApiSchemas["TotpSetupRequest"]) =>
+    apiFetch<{ secret: string; otpauth_uri: string }>("/auth/totp/setup", {
+      method: "POST",
+      body: JSON.stringify(data || {}),
+    }),
   enableTotp: (data: ApiSchemas["TotpCodeRequest"]) =>
     apiFetch<MessageResult>("/auth/totp/enable", { method: "POST", body: JSON.stringify(data) }),
   disableTotp: (data: ApiSchemas["TotpCodeRequest"]) =>
@@ -803,6 +809,10 @@ export const api = {
     }),
   acceptQuotation: (quotationId: string) =>
     apiFetch<AcceptQuotationResult>(`/quotations/${quotationId}/accept`, { method: "POST" }),
+  rejectQuotation: (quotationId: string) =>
+    apiFetch<QuotationItem>(`/quotations/${quotationId}/reject`, { method: "POST" }),
+  withdrawQuotation: (quotationId: string) =>
+    apiFetch<QuotationItem>(`/quotations/${quotationId}/withdraw`, { method: "POST" }),
 
   // Bookings, Payments & Reviews
   getMyBookings: () => apiFetch<BookingItem[]>("/bookings/me"),

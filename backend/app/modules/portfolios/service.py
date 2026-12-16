@@ -43,6 +43,19 @@ async def _is_portfolio_owner_or_admin(
     return bool(prof and prof.owner_user_id == current_user.id)
 
 
+async def _delete_asset_storage(asset_id: uuid.UUID, storage_key: str, visibility: str) -> None:
+    is_public = visibility != "private"
+    prefix = "public" if is_public else "private"
+    keys = {
+        storage_key,
+        f"{prefix}/processed/{asset_id}/display.webp",
+        f"{prefix}/processed/{asset_id}/thumb_300.webp",
+    }
+    for key in keys:
+        with contextlib.suppress(Exception):
+            await storage_service.delete_file(key, is_public=is_public)
+
+
 def _to_project_response(project: Project, is_privileged: bool) -> ProjectResponse:
     """Serialize a Project ORM object without mutating tracked relationship collections."""
     resp = ProjectResponse.model_validate(project)
@@ -212,10 +225,22 @@ class PortfolioService:
 
         updates = req.model_dump(exclude_unset=True)
         if updates.get("publication_status") == "published":
-            has_public_asset = any(a.visibility == "public" for a in (project.media_assets or []))
+            has_public_asset = any(
+                a.visibility == "public" and a.processing_status == "completed"
+                for a in (project.media_assets or [])
+            )
             if not has_public_asset:
                 raise BusinessRuleViolationException(
-                    "Upload at least one public media asset before publishing this project."
+                    "Upload and finish processing at least one public media asset before publishing this project."
+                )
+        if updates.get("cover_asset_id") is not None:
+            cover_id = updates["cover_asset_id"]
+            cover_asset = next((a for a in (project.media_assets or []) if a.id == cover_id), None)
+            if not cover_asset:
+                raise BusinessRuleViolationException("Cover asset does not belong to this project.")
+            if cover_asset.visibility != "public" or cover_asset.processing_status != "completed":
+                raise BusinessRuleViolationException(
+                    "Cover asset must be a completed public media asset."
                 )
 
         for field, value in updates.items():
@@ -228,7 +253,11 @@ class PortfolioService:
     async def delete_project(
         db: AsyncSession, project_id: uuid.UUID, current_user: User
     ) -> bool:
-        stmt = select(Project).options(selectinload(Project.portfolio)).where(Project.id == project_id)
+        stmt = (
+            select(Project)
+            .options(selectinload(Project.portfolio), selectinload(Project.media_assets))
+            .where(Project.id == project_id)
+        )
         project = (await db.execute(stmt)).scalar_one_or_none()
         if not project:
             raise NotFoundException("Project", project_id)
@@ -236,10 +265,16 @@ class PortfolioService:
         if not await _is_portfolio_owner_or_admin(db, project.portfolio, current_user):
             raise ForbiddenException("You do not have permission to delete this project.")
 
+        assets_to_delete = [
+            (asset.id, asset.storage_key, asset.visibility)
+            for asset in (project.media_assets or [])
+        ]
         project.cover_asset_id = None
         await db.flush()
         await db.delete(project)
         await db.flush()
+        for asset_id, storage_key, visibility in assets_to_delete:
+            await _delete_asset_storage(asset_id, storage_key, visibility)
         return True
 
     @staticmethod
@@ -259,12 +294,15 @@ class PortfolioService:
         if not await _is_portfolio_owner_or_admin(db, portfolio, current_user):
             raise ForbiddenException("You do not have permission to delete this media asset.")
 
+        storage_key = asset.storage_key
+        visibility = asset.visibility
         if project.cover_asset_id == asset.id:
             project.cover_asset_id = None
             await db.flush()
 
         await db.delete(asset)
         await db.flush()
+        await _delete_asset_storage(asset_id, storage_key, visibility)
         return True
 
     @staticmethod
@@ -333,10 +371,6 @@ class PortfolioService:
         )
         db.add(asset)
         await db.flush()
-
-        if resolved_visibility == "public" and not project.cover_asset_id:
-            project.cover_asset_id = asset.id
-            await db.flush()
 
         # Enqueue async Pillow validation + EXIF stripping + visibility-aware WebP storage after commit
         asset_id_str = str(asset.id)

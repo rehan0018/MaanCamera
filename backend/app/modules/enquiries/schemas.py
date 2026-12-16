@@ -17,7 +17,7 @@ class EnquiryCreateRequest(BaseModel):
     budget_min_minor: int | None = Field(None, ge=0)
     budget_max_minor: int | None = Field(None, ge=0)
     currency_code: str = Field("INR", max_length=3)
-    professional_ids: list[uuid.UUID] = Field(..., min_length=1)
+    professional_ids: list[uuid.UUID] = Field(..., min_length=1, max_length=5)
 
 
 class EnquiryRecipientResponse(BaseModel):

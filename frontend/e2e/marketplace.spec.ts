@@ -101,7 +101,13 @@ test.describe("MaanCamera Live Marketplace E2E", () => {
     await bookingCard.getByRole("button", { name: /Pay \/ Ledger/ }).click();
     await page.getByRole("button", { name: "Create Payment Order" }).click();
     await page.getByRole("button", { name: "Complete Dev Mock Payment" }).click();
-    await expect(page.getByText("Dev mock payment captured cleanly!")).toBeVisible();
+    await expect(page.getByText("Dev mock payment captured cleanly!").last()).toBeVisible();
+
+    // Pay remaining balance before marking booking completed (BE-016 / T-09)
+    await page.getByLabel("Select payment stage").selectOption("balance");
+    await page.getByRole("button", { name: "Create Payment Order" }).click();
+    await page.getByRole("button", { name: "Complete Dev Mock Payment" }).click();
+    await expect(page.getByRole("button", { name: "Create Payment Order" })).toHaveCount(0);
     await page.getByRole("button", { name: "Close" }).click();
 
     // Confirmed booking excludes booked date from public search availability filter

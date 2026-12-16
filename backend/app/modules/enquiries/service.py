@@ -8,7 +8,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import register_after_commit
-from app.core.exceptions import ForbiddenException, NotFoundException
+from app.core.exceptions import (
+    BusinessRuleViolationException,
+    ForbiddenException,
+    NotFoundException,
+)
 from app.integrations.notifications.mailer import send_email_notification
 from app.modules.enquiries.models import Enquiry, EnquiryRecipient
 from app.modules.enquiries.schemas import EnquiryCreateRequest, EnquiryResponse
@@ -20,6 +24,31 @@ from app.modules.quotations.models import Quotation
 class EnquiryService:
     @staticmethod
     async def create_enquiry(db: AsyncSession, customer_id: uuid.UUID, req: EnquiryCreateRequest) -> Enquiry:
+        unique_prof_ids = list(dict.fromkeys(req.professional_ids))
+        if (
+            req.budget_min_minor is not None
+            and req.budget_max_minor is not None
+            and req.budget_min_minor > req.budget_max_minor
+        ):
+            raise BusinessRuleViolationException("budget_min_minor cannot exceed budget_max_minor.")
+
+        category = await db.get(Category, req.category_id)
+        if not category or not category.is_active:
+            raise NotFoundException("Category", req.category_id)
+
+        found_profs = set(
+            (
+                await db.execute(
+                    select(ProfessionalProfile.id).where(ProfessionalProfile.id.in_(unique_prof_ids))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for pid in unique_prof_ids:
+            if pid not in found_profs:
+                raise NotFoundException("ProfessionalProfile", pid)
+
         enquiry = Enquiry(
             customer_id=customer_id,
             category_id=req.category_id,
@@ -37,7 +66,7 @@ class EnquiryService:
         db.add(enquiry)
         await db.flush()
 
-        for prof_id in req.professional_ids:
+        for prof_id in unique_prof_ids:
             recipient = EnquiryRecipient(
                 enquiry_id=enquiry.id,
                 professional_id=prof_id,
@@ -53,7 +82,7 @@ class EnquiryService:
                 await db.execute(
                     select(User.email)
                     .join(ProfessionalProfile, ProfessionalProfile.owner_user_id == User.id)
-                    .where(ProfessionalProfile.id.in_(req.professional_ids), User.email.is_not(None))
+                    .where(ProfessionalProfile.id.in_(unique_prof_ids), User.email.is_not(None))
                 )
             )
             .scalars()
@@ -136,7 +165,11 @@ class EnquiryService:
         return list(res.scalars().all())
 
     @staticmethod
-    async def serialize_enquiries(db: AsyncSession, enquiries: list[Enquiry]) -> list[EnquiryResponse]:
+    async def serialize_enquiries(
+        db: AsyncSession,
+        enquiries: list[Enquiry],
+        current_user: User | None = None,
+    ) -> list[EnquiryResponse]:
         if not enquiries:
             return []
         cat_ids = {e.category_id for e in enquiries}
@@ -159,9 +192,25 @@ class EnquiryService:
             ).all()
         )
 
+        viewer_prof_ids: set[uuid.UUID] | None = None
+        if current_user and current_user.role == "professional":
+            viewer_prof_ids = set(
+                (
+                    await db.execute(
+                        select(ProfessionalProfile.id).where(
+                            ProfessionalProfile.owner_user_id == current_user.id
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+
         result: list[EnquiryResponse] = []
         for e in enquiries:
             dto = EnquiryResponse.model_validate(e)
+            if viewer_prof_ids is not None:
+                dto.recipients = [r for r in (dto.recipients or []) if r.professional_id in viewer_prof_ids]
             dto.category_name = cats.get(e.category_id)
             dto.customer_name = customers.get(e.customer_id)
             dto.quotations_count = int(quote_counts.get(e.id, 0))

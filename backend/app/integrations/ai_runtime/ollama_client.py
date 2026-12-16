@@ -112,8 +112,8 @@ class OllamaAIProvider(AIProvider):
             pass
 
         return {
-            "summary": "Consistently praised for professionalism, prompt delivery, and creative candid compositions.",
-            "highlights": ["Punctual arrival", "Exceptional color grading", "Comfortable with families"],
+            "summary": "Automated AI review summary is unavailable; please read verified customer reviews directly.",
+            "highlights": [],
         }
 
     def _heuristic_fallback_extraction(self, prompt: str) -> dict[str, Any]:

@@ -50,7 +50,7 @@ test.describe("Auth Middleware, Pro Portfolio/KYC, Mobile Nav & Accessibility", 
     // Empty publish must be blocked by backend validation
     await projectCard.getByRole("button", { name: "Publish Project" }).click();
     await expect(
-      page.getByText("Upload at least one public media asset before publishing this project.")
+      page.getByText(/at least one public media asset before publishing this project\./i).last()
     ).toBeVisible();
 
     // Select project for upload and upload a tiny valid PNG payload
@@ -73,9 +73,28 @@ test.describe("Auth Middleware, Pro Portfolio/KYC, Mobile Nav & Accessibility", 
     });
     await expect(page.getByText("Public asset uploaded & queued for sanitization.")).toBeVisible();
 
-    // Publish now succeeds once public media is attached
+    // Unprocessed (pending) uploaded asset must still keep project blocked from publishing (BE2-1)
     await projectCard.getByRole("button", { name: "Publish Project" }).click();
-    await expect(page.getByText("Project status set to 'published'.")).toBeVisible();
+    await expect(
+      page.getByText(/at least one public media asset before publishing this project\./i).last()
+    ).toBeVisible();
+
+    // Seeded project with completed public media supports draft <-> published workflow
+    const seededCard = page
+      .locator("div")
+      .filter({ hasText: "The Royal Maharashtrian Wedding of Aniket & Sneha" })
+      .filter({ has: page.getByRole("button", { name: "Unpublish to Draft" }) })
+      .last();
+    await expect(seededCard).toBeVisible();
+    await seededCard.getByRole("button", { name: "Unpublish to Draft" }).click();
+    await expect(page.getByText("Project status set to 'draft'.").last()).toBeVisible();
+    const unpublishedSeeded = page
+      .locator("div")
+      .filter({ hasText: "The Royal Maharashtrian Wedding of Aniket & Sneha" })
+      .filter({ has: page.getByRole("button", { name: "Publish Project" }) })
+      .last();
+    await unpublishedSeeded.getByRole("button", { name: "Publish Project" }).click();
+    await expect(page.getByText("Project status set to 'published'.").last()).toBeVisible();
 
     // KYC verification submission under private key
     await page.getByRole("button", { name: /KYC Verification/ }).click();

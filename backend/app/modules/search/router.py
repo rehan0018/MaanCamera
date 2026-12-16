@@ -2,10 +2,11 @@
 
 from datetime import date
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.rate_limit import limiter
 from app.core.responses import success_response
 from app.modules.search.schemas import (
     CompareRequest,
@@ -17,7 +18,9 @@ router = APIRouter(prefix="", tags=["Search & Comparison"])
 
 
 @router.get("/search/professionals")
+@limiter.limit("60/minute")
 async def search_professionals(
+    request: Request,
     q: str | None = Query(None, description="Keyword search across studio name, headline, bio, and projects"),
     category_slug: str | None = Query(None, description="Category filter (e.g. wedding-photography)"),
     city: str | None = Query(None, description="City name (e.g. Pune, Mumbai)"),
@@ -41,7 +44,9 @@ async def search_professionals(
 
 
 @router.post("/search/compare")
+@limiter.limit("60/minute")
 async def compare_professionals(
+    request: Request,
     req: CompareRequest,
     db: AsyncSession = Depends(get_db),
 ):

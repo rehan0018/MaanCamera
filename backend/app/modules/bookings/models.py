@@ -36,6 +36,8 @@ class Booking(Base, TimestampMixin):
     cancellation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
+        CheckConstraint("agreed_amount_minor >= 0", name="ck_bookings_agreed_non_negative"),
+        CheckConstraint("paid_amount_minor >= 0", name="ck_bookings_paid_non_negative"),
         CheckConstraint(
             "booking_status IN ('pending_payment', 'confirmed', 'in_progress', 'completed', 'cancelled', 'disputed')",
             name="ck_bookings_status",

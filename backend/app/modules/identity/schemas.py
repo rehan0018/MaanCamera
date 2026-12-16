@@ -81,6 +81,16 @@ class TotpCodeRequest(BaseModel):
     code: str = Field(..., pattern=r"^\d{6}$")
 
 
+class TotpSetupRequest(BaseModel):
+    current_code: str | None = Field(default=None, pattern=r"^\d{6}$")
+    password: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
 class UserSessionResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

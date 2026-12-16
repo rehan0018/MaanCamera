@@ -5,7 +5,11 @@ import uuid
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import BusinessRuleViolationException, NotFoundException
+from app.core.exceptions import (
+    BusinessRuleViolationException,
+    ConflictException,
+    NotFoundException,
+)
 from app.modules.bookings.models import Booking
 from app.modules.identity.models import User
 from app.modules.platform.models import AuditLog
@@ -151,6 +155,18 @@ class ReviewService:
         if not review:
             raise NotFoundException("Review", review_id)
 
+        existing = (
+            await db.execute(
+                select(ContentReport).where(
+                    ContentReport.reporter_user_id == reporter_user_id,
+                    ContentReport.content_type == "review",
+                    ContentReport.content_id == review_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing:
+            raise ConflictException("You have already reported this review.")
+
         report = ContentReport(
             reporter_user_id=reporter_user_id,
             content_type="review",
@@ -160,7 +176,20 @@ class ReviewService:
             status="pending",
         )
         db.add(report)
-        if review.moderation_status == "approved":
+        await db.flush()
+
+        pending_reports = int(
+            (
+                await db.execute(
+                    select(func.count(ContentReport.id)).where(
+                        ContentReport.content_type == "review",
+                        ContentReport.content_id == review_id,
+                        ContentReport.status == "pending",
+                    )
+                )
+            ).scalar_one()
+        )
+        if review.moderation_status == "approved" and pending_reports >= 3:
             review.moderation_status = "under_review"
             await db.flush()
             await _recalculate_professional_ratings(db, review.professional_id)

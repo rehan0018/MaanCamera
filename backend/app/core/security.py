@@ -1,5 +1,6 @@
 """Cryptographic and authentication utilities (Argon2id, Session/OTP Hashing, TOTP, CSRF, PII Masking)."""
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -40,6 +41,65 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
         return bool(ph.verify(hashed_password, plain_password))
     except VerifyMismatchError:
         return False
+
+
+DUMMY_PASSWORD_HASH: str = ph.hash("dummy_constant_timing_password_check")
+
+
+async def hash_password_async(password: str) -> str:
+    """Run Argon2id hashing on a worker thread so the asyncio event loop stays responsive."""
+    return await asyncio.to_thread(hash_password, password)
+
+
+async def verify_password_async(plain_password: str, hashed_password: str) -> bool:
+    """Run Argon2id verification on a worker thread so the asyncio event loop stays responsive."""
+    return await asyncio.to_thread(verify_password, plain_password, hashed_password)
+
+
+def _totp_enc_keys() -> tuple[bytes, bytes]:
+    material = f"{settings.SECRET_KEY}:{settings.CSRF_SECRET}".encode()
+    enc_key = hashlib.sha256(b"mc-totp-enc:" + material).digest()
+    mac_key = hashlib.sha256(b"mc-totp-mac:" + material).digest()
+    return enc_key, mac_key
+
+
+def encrypt_totp_secret(plain_secret: str) -> str:
+    """Authenticated encryption for TOTP secrets stored at rest."""
+    if not plain_secret or plain_secret.startswith("enc:v1:"):
+        return plain_secret
+    enc_key, mac_key = _totp_enc_keys()
+    nonce = secrets.token_bytes(16)
+    pt = plain_secret.encode("utf-8")
+    stream = bytearray()
+    counter = 0
+    while len(stream) < len(pt):
+        stream.extend(hmac.new(enc_key, nonce + counter.to_bytes(4, "big"), hashlib.sha256).digest())
+        counter += 1
+    ct = bytes(a ^ b for a, b in zip(pt, stream[: len(pt)], strict=True))
+    mac = hmac.new(mac_key, b"v1|" + nonce + ct, hashlib.sha256).hexdigest()
+    return f"enc:v1:{nonce.hex()}:{ct.hex()}:{mac}"
+
+
+def decrypt_totp_secret(stored: str) -> str:
+    """Decrypt TOTP secret stored via encrypt_totp_secret (transparently supports legacy plaintext)."""
+    if not stored or not stored.startswith("enc:v1:"):
+        return stored
+    parts = stored.split(":")
+    if len(parts) != 5:
+        raise ValueError("Invalid encrypted TOTP secret payload.")
+    nonce = bytes.fromhex(parts[2])
+    ct = bytes.fromhex(parts[3])
+    provided_mac = parts[4]
+    enc_key, mac_key = _totp_enc_keys()
+    expected_mac = hmac.new(mac_key, b"v1|" + nonce + ct, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(provided_mac, expected_mac):
+        raise ValueError("TOTP secret integrity verification failed.")
+    stream = bytearray()
+    counter = 0
+    while len(stream) < len(ct):
+        stream.extend(hmac.new(enc_key, nonce + counter.to_bytes(4, "big"), hashlib.sha256).digest())
+        counter += 1
+    return bytes(a ^ b for a, b in zip(ct, stream[: len(ct)], strict=True)).decode("utf-8")
 
 
 def generate_session_token() -> str:

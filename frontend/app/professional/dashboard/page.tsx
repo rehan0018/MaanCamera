@@ -695,7 +695,7 @@ export default function ProfessionalDashboard() {
                         {pr.media_assets.map((asset: MediaAssetItem) => (
                           <div key={asset.id} className="p-3 rounded-xl bg-[#1a1b24] border border-white/5 flex items-center justify-between gap-2">
                             <span className="truncate text-gray-300">
-                              [{asset.visibility}] {asset.mime_type}
+                              [{asset.visibility}] {asset.mime_type} ({asset.processing_status})
                             </span>
                             <div className="flex items-center gap-2 shrink-0">
                               <button

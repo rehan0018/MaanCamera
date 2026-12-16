@@ -12,6 +12,7 @@ from app.integrations.notifications.mailer import send_email_notification
 from app.modules.bookings.models import Booking
 from app.modules.bookings.schemas import BookingResponse
 from app.modules.identity.models import User
+from app.modules.payments.models import Payment
 from app.modules.platform.models import AuditLog
 from app.modules.professionals.models import ProfessionalProfile
 from app.modules.quotations.models import Quotation
@@ -79,12 +80,20 @@ class BookingService:
         return list((await db.execute(stmt)).scalars().all())
 
     @staticmethod
-    async def _check_payment_preconditions(db: AsyncSession, booking: Booking) -> None:
+    async def _check_payment_preconditions(
+        db: AsyncSession, booking: Booking, *, require_full: bool = False
+    ) -> None:
+        if require_full:
+            if (booking.paid_amount_minor or 0) < (booking.agreed_amount_minor or 0):
+                raise BusinessRuleViolationException(
+                    "Full agreed booking amount must be paid before marking the shoot completed."
+                )
+            return
         if booking.quotation_id:
             quot = await db.get(Quotation, booking.quotation_id)
             if quot and quot.advance_amount_minor > 0 and (booking.paid_amount_minor or 0) < quot.advance_amount_minor:
                 raise BusinessRuleViolationException(
-                    "Required advance payment must be captured before starting or completing this booking."
+                    "Required advance payment must be captured before starting this booking."
                 )
 
     @staticmethod
@@ -141,10 +150,11 @@ class BookingService:
             raise ForbiddenException("Only the booking customer or admin may mark a booking complete.")
 
         previous_status = booking.booking_status
-        if previous_status not in ["confirmed", "in_progress"]:
+        is_admin_dispute_resolution = previous_status == "disputed" and actor == "admin"
+        if previous_status not in ("confirmed", "in_progress") and not is_admin_dispute_resolution:
             raise BusinessRuleViolationException("Only confirmed or in-progress bookings can be completed.")
 
-        await BookingService._check_payment_preconditions(db, booking)
+        await BookingService._check_payment_preconditions(db, booking, require_full=True)
 
         booking.booking_status = "completed"
         booking.completion_status = "customer_accepted"
@@ -202,6 +212,22 @@ class BookingService:
 
         booking.booking_status = "cancelled"
         booking.cancellation_reason = reason
+
+        # Void any pending payment orders so cancelled bookings cannot be verified or paid
+        open_payments = list(
+            (
+                await db.execute(
+                    select(Payment)
+                    .where(Payment.booking_id == booking.id, Payment.payment_status == "pending")
+                    .with_for_update()
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for open_p in open_payments:
+            open_p.payment_status = "failed"
+
         db.add(
             AuditLog(
                 actor_user_id=current_user.id,

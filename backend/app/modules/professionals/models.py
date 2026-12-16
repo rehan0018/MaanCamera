@@ -76,6 +76,7 @@ class ProfessionalProfile(Base, TimestampMixin):
     services = relationship("Service", back_populates="professional", cascade="all, delete-orphan")
 
     __table_args__ = (
+        UniqueConstraint("owner_user_id", name="uq_professional_profiles_owner_user_id"),
         CheckConstraint(
             "professional_type IN ('individual', 'team', 'studio', 'crew')",
             name="ck_prof_profiles_type",

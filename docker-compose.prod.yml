@@ -42,17 +42,71 @@ services:
     networks:
       - maancamera_internal
 
+  seaweedfs_config:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    user: "1000:1000"
+    restart: "no"
+    command: ["python", "/scripts/seaweedfs_init.py", "write-config", "/etc/seaweedfs/s3.json"]
+    environment:
+      - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID is required}
+      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY is required}
+      - S3_BUCKET_PUBLIC_PORTFOLIOS=${S3_BUCKET_PUBLIC_PORTFOLIOS:-mc-public-portfolios}
+    volumes:
+      - seaweedfs_config:/etc/seaweedfs
+      - ./infra/scripts:/scripts:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+    networks:
+      - maancamera_internal
+
   seaweedfs:
     image: chrislusf/seaweedfs:3.79
     restart: always
-    command: "server -dir=/data -s3 -s3.port=8333 -filer -ip=seaweedfs"
+    command: "server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -filer -ip=seaweedfs"
     volumes:
       - seaweedfs_prod_data:/data
+      - seaweedfs_config:/etc/seaweedfs:ro
+    depends_on:
+      seaweedfs_config:
+        condition: service_completed_successfully
     deploy:
       resources:
         limits:
           cpus: "1.0"
           memory: 1G
+    networks:
+      - maancamera_internal
+      - maancamera_edge
+
+  seaweedfs_init:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    user: "1000:1000"
+    restart: "no"
+    command: ["python", "/scripts/seaweedfs_init.py", "init-buckets"]
+    environment:
+      - S3_ENDPOINT_URL=http://seaweedfs:8333
+      - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID is required}
+      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY is required}
+      - S3_BUCKET_PUBLIC_PORTFOLIOS=${S3_BUCKET_PUBLIC_PORTFOLIOS:-mc-public-portfolios}
+      - S3_BUCKET_PRIVATE_UPLOADS=${S3_BUCKET_PRIVATE_UPLOADS:-mc-private-originals}
+      - S3_REGION=${S3_REGION:-ap-south-1}
+    volumes:
+      - ./infra/scripts:/scripts:ro
+    depends_on:
+      seaweedfs:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 256M
     networks:
       - maancamera_internal
 
@@ -80,6 +134,12 @@ services:
     command: alembic upgrade head
     environment:
       - ENVIRONMENT=production
+      - DEBUG=false
+      - COOKIE_SECURE=true
+      - APP_DOMAIN=${APP_DOMAIN:?APP_DOMAIN is required}
+      - FRONTEND_URL=${FRONTEND_URL:-https://${APP_DOMAIN}}
+      - BACKEND_URL=${BACKEND_URL:-https://${APP_DOMAIN}}
+      - CORS_ORIGINS=${CORS_ORIGINS:-["https://${APP_DOMAIN}"]}
       - SECRET_KEY=${SECRET_KEY:?SECRET_KEY is required}
       - CSRF_SECRET=${CSRF_SECRET:?CSRF_SECRET is required}
       - APP_DB_USER=${APP_DB_USER:-maancamera_app}
@@ -88,6 +148,10 @@ services:
       - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID:-}
       - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET:-}
       - RAZORPAY_WEBHOOK_SECRET=${RAZORPAY_WEBHOOK_SECRET:-}
+      - S3_ENDPOINT_URL=http://seaweedfs:8333
+      - S3_PUBLIC_ENDPOINT_URL=${S3_PUBLIC_ENDPOINT_URL:-https://${APP_DOMAIN}}
+      - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID is required}
+      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY is required}
       - DATABASE_URL=postgresql+asyncpg://${APP_DB_USER:-maancamera_app}:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       - SYNC_DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
     depends_on:
@@ -114,6 +178,10 @@ services:
       - ENVIRONMENT=production
       - DEBUG=false
       - COOKIE_SECURE=true
+      - APP_DOMAIN=${APP_DOMAIN:?APP_DOMAIN is required}
+      - FRONTEND_URL=${FRONTEND_URL:-https://${APP_DOMAIN}}
+      - BACKEND_URL=${BACKEND_URL:-https://${APP_DOMAIN}}
+      - CORS_ORIGINS=${CORS_ORIGINS:-["https://${APP_DOMAIN}"]}
       - SECRET_KEY=${SECRET_KEY:?SECRET_KEY is required}
       - CSRF_SECRET=${CSRF_SECRET:?CSRF_SECRET is required}
       - APP_DB_USER=${APP_DB_USER:-maancamera_app}
@@ -122,6 +190,12 @@ services:
       - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID:-}
       - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET:-}
       - RAZORPAY_WEBHOOK_SECRET=${RAZORPAY_WEBHOOK_SECRET:-}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL:-noreply@${APP_DOMAIN}}
+      - SMTP_USE_TLS=${SMTP_USE_TLS:-true}
       - SENTRY_DSN=${SENTRY_DSN:-}
       - DATABASE_URL=postgresql+asyncpg://${APP_DB_USER:-maancamera_app}:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       - SYNC_DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
@@ -129,7 +203,7 @@ services:
       - CELERY_BROKER_URL=redis://valkey:6379/1
       - CELERY_RESULT_BACKEND=redis://valkey:6379/2
       - S3_ENDPOINT_URL=http://seaweedfs:8333
-      - S3_PUBLIC_ENDPOINT_URL=${S3_PUBLIC_ENDPOINT_URL:?S3_PUBLIC_ENDPOINT_URL is required}
+      - S3_PUBLIC_ENDPOINT_URL=${S3_PUBLIC_ENDPOINT_URL:-https://${APP_DOMAIN}}
       - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID is required}
       - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY is required}
       - OLLAMA_BASE_URL=http://ollama:11434
@@ -146,6 +220,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      seaweedfs_init:
+        condition: service_completed_successfully
       valkey:
         condition: service_healthy
     networks:
@@ -161,6 +237,12 @@ services:
     command: celery -A app.workers.celery_app worker --loglevel=info --concurrency=2
     environment:
       - ENVIRONMENT=production
+      - DEBUG=false
+      - COOKIE_SECURE=true
+      - APP_DOMAIN=${APP_DOMAIN:?APP_DOMAIN is required}
+      - FRONTEND_URL=${FRONTEND_URL:-https://${APP_DOMAIN}}
+      - BACKEND_URL=${BACKEND_URL:-https://${APP_DOMAIN}}
+      - CORS_ORIGINS=${CORS_ORIGINS:-["https://${APP_DOMAIN}"]}
       - SECRET_KEY=${SECRET_KEY:?SECRET_KEY is required}
       - CSRF_SECRET=${CSRF_SECRET:?CSRF_SECRET is required}
       - APP_DB_USER=${APP_DB_USER:-maancamera_app}
@@ -169,13 +251,19 @@ services:
       - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID:-}
       - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET:-}
       - RAZORPAY_WEBHOOK_SECRET=${RAZORPAY_WEBHOOK_SECRET:-}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL:-noreply@${APP_DOMAIN}}
+      - SMTP_USE_TLS=${SMTP_USE_TLS:-true}
       - SENTRY_DSN=${SENTRY_DSN:-}
       - DATABASE_URL=postgresql+asyncpg://${APP_DB_USER:-maancamera_app}:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       - SYNC_DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       - CELERY_BROKER_URL=redis://valkey:6379/1
       - CELERY_RESULT_BACKEND=redis://valkey:6379/2
       - S3_ENDPOINT_URL=http://seaweedfs:8333
-      - S3_PUBLIC_ENDPOINT_URL=${S3_PUBLIC_ENDPOINT_URL:?S3_PUBLIC_ENDPOINT_URL is required}
+      - S3_PUBLIC_ENDPOINT_URL=${S3_PUBLIC_ENDPOINT_URL:-https://${APP_DOMAIN}}
       - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID is required}
       - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY is required}
       - OLLAMA_BASE_URL=http://ollama:11434
@@ -186,6 +274,8 @@ services:
           memory: 1G
     depends_on:
       migrate:
+        condition: service_completed_successfully
+      seaweedfs_init:
         condition: service_completed_successfully
       valkey:
         condition: service_healthy
@@ -201,6 +291,12 @@ services:
     command: celery -A app.workers.celery_app beat --loglevel=info --schedule=/tmp/celerybeat-schedule
     environment:
       - ENVIRONMENT=production
+      - DEBUG=false
+      - COOKIE_SECURE=true
+      - APP_DOMAIN=${APP_DOMAIN:?APP_DOMAIN is required}
+      - FRONTEND_URL=${FRONTEND_URL:-https://${APP_DOMAIN}}
+      - BACKEND_URL=${BACKEND_URL:-https://${APP_DOMAIN}}
+      - CORS_ORIGINS=${CORS_ORIGINS:-["https://${APP_DOMAIN}"]}
       - SECRET_KEY=${SECRET_KEY:?SECRET_KEY is required}
       - CSRF_SECRET=${CSRF_SECRET:?CSRF_SECRET is required}
       - APP_DB_USER=${APP_DB_USER:-maancamera_app}
@@ -209,6 +305,10 @@ services:
       - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID:-}
       - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET:-}
       - RAZORPAY_WEBHOOK_SECRET=${RAZORPAY_WEBHOOK_SECRET:-}
+      - S3_ENDPOINT_URL=http://seaweedfs:8333
+      - S3_PUBLIC_ENDPOINT_URL=${S3_PUBLIC_ENDPOINT_URL:-https://${APP_DOMAIN}}
+      - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID is required}
+      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY is required}
       - SENTRY_DSN=${SENTRY_DSN:-}
       - DATABASE_URL=postgresql+asyncpg://${APP_DB_USER:-maancamera_app}:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       - SYNC_DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
@@ -261,7 +361,9 @@ services:
       dockerfile: Dockerfile
       args:
         NEXT_PUBLIC_BACKEND_URL: ${NEXT_PUBLIC_BACKEND_URL:?NEXT_PUBLIC_BACKEND_URL is required}
-        NEXT_PUBLIC_S3_URL: ${S3_PUBLIC_ENDPOINT_URL:?S3_PUBLIC_ENDPOINT_URL is required}
+        NEXT_PUBLIC_S3_URL: ${S3_PUBLIC_ENDPOINT_URL:-https://${APP_DOMAIN}}
+        NEXT_PUBLIC_ENABLE_MOCK_PAYMENTS: "false"
+        NEXT_PUBLIC_SMS_ENABLED: "false"
     user: "1001:1001"
     restart: always
     expose:
@@ -269,8 +371,9 @@ services:
     environment:
       - NODE_ENV=production
       - NEXT_PUBLIC_BACKEND_URL=${NEXT_PUBLIC_BACKEND_URL:?NEXT_PUBLIC_BACKEND_URL is required}
-      - NEXT_PUBLIC_S3_URL=${S3_PUBLIC_ENDPOINT_URL}
+      - NEXT_PUBLIC_S3_URL=${S3_PUBLIC_ENDPOINT_URL:-https://${APP_DOMAIN}}
       - NEXT_PUBLIC_ENABLE_MOCK_PAYMENTS=false
+      - NEXT_PUBLIC_SMS_ENABLED=false
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
@@ -374,6 +477,7 @@ volumes:
   postgres_prod_data:
   postgres_prod_backups:
   valkey_prod_data:
+  seaweedfs_config:
   seaweedfs_prod_data:
   ollama_prod_models:
   caddy_data:
