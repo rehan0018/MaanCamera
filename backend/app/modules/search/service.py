@@ -3,7 +3,7 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import case, desc, func, or_, select
+from sqlalchemy import case, desc, func, literal_column, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.bookings.models import Booking
@@ -84,11 +84,21 @@ class SearchService:
 
         # Calendar availability filter: exclude professionals with active bookings on shoot_date
         if params.shoot_date is not None:
-            busy_subq = select(Booking.professional_id).where(
-                Booking.shoot_date == params.shoot_date,
-                Booking.booking_status.in_(("confirmed", "in_progress")),
-            )
-            query = query.where(~ProfessionalProfile.id.in_(busy_subq))
+            if db.bind and db.bind.dialect.name == "postgresql":
+                # Query strictly via SECURITY DEFINER function so FORCE RLS on bookings stays enforced
+                busy_res = await db.execute(
+                    text("SELECT professional_id FROM public.get_busy_professional_ids(:target_date)"),
+                    {"target_date": params.shoot_date},
+                )
+                busy_ids = list(busy_res.scalars().all())
+                if busy_ids:
+                    query = query.where(~ProfessionalProfile.id.in_(busy_ids))
+            else:
+                busy_subq = select(Booking.professional_id).where(
+                    Booking.shoot_date == params.shoot_date,
+                    Booking.booking_status.in_(("confirmed", "in_progress")),
+                )
+                query = query.where(~ProfessionalProfile.id.in_(busy_subq))
 
         # Style keyword filter across headline and bio
         if params.style:
@@ -113,19 +123,19 @@ class SearchService:
 
         # Composite ranking: exact keyword match boost + verification + Bayesian review average
         bayesian_rank = (
-            ProfessionalProfile.avg_rating * ProfessionalProfile.total_reviews + 8.0
+            ProfessionalProfile.avg_rating * ProfessionalProfile.total_reviews + literal_column("8.0")
         ) / (ProfessionalProfile.total_reviews + 2)
         verified_boost = case(
-            (ProfessionalProfile.verification_status == "verified", 0.35),
-            else_=0.0,
+            (ProfessionalProfile.verification_status == "verified", literal_column("0.35")),
+            else_=literal_column("0.0"),
         )
         name_boost = (
             case(
-                (func.lower(ProfessionalProfile.display_name).like(f"%{q_term}%"), 1.0),
-                else_=0.0,
+                (func.lower(ProfessionalProfile.display_name).like(f"%{q_term}%"), literal_column("1.0")),
+                else_=literal_column("0.0"),
             )
             if q_term
-            else 0.0
+            else literal_column("0.0")
         )
 
         query = query.order_by(
