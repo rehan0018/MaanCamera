@@ -1,7 +1,8 @@
 """Database connection, single-transaction session lifecycle, and RLS context propagation."""
 
+import contextlib
 import inspect
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -103,6 +104,26 @@ async def apply_rls_context(
             ),
             {"uid": uid_val, "role": role_val},
         )
+
+
+@contextlib.asynccontextmanager
+async def system_rls_scope(db: AsyncSession) -> AsyncIterator[None]:
+    """Temporarily execute validated cross-actor writes as 'system' while preserving caller RLS."""
+    prev_uid = str(db.sync_session.info.get("rls_user_id") or "")
+    prev_role = str(db.sync_session.info.get("rls_user_role") or "")
+    needs_switch = prev_role not in ("admin", "system")
+    if needs_switch:
+        await apply_rls_context(db, user_id=prev_uid or None, role="system")
+    try:
+        yield
+        if needs_switch:
+            await db.flush()
+            await apply_rls_context(db, user_id=prev_uid or None, role=prev_role or None)
+    except Exception:
+        if needs_switch:
+            db.sync_session.info["rls_user_id"] = prev_uid
+            db.sync_session.info["rls_user_role"] = prev_role
+        raise
 
 
 def register_after_commit(db: AsyncSession, callback: Callable[[], Any]) -> None:

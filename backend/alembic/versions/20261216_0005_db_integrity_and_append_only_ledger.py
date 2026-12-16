@@ -47,6 +47,10 @@ def upgrade() -> None:
         "payments",
         "amount_minor > 0",
     )
+    op.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_one_pending_per_booking "
+        "ON payments (booking_id) WHERE payment_status = 'pending'"
+    )
 
     op.create_unique_constraint(
         "uq_refunds_provider_refund_id",
@@ -131,6 +135,7 @@ def downgrade() -> None:
     op.drop_constraint("ck_bookings_agreed_non_negative", "bookings", type_="check")
     op.drop_constraint("ck_refunds_amount_positive", "refunds", type_="check")
     op.drop_constraint("uq_refunds_provider_refund_id", "refunds", type_="unique")
+    op.execute("DROP INDEX IF EXISTS uq_payments_one_pending_per_booking")
     op.drop_constraint("ck_payments_amount_positive", "payments", type_="check")
     op.drop_constraint("uq_payments_provider_payment_id", "payments", type_="unique")
     op.drop_constraint("uq_payments_provider_order_id", "payments", type_="unique")

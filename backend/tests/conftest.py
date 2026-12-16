@@ -96,6 +96,12 @@ async def test_engine():
     if is_sqlite:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            await conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_one_pending_per_booking "
+                    "ON payments (booking_id) WHERE payment_status = 'pending'"
+                )
+            )
     else:
         # Use owner/admin DB connection for TRUNCATE cleanup so TEST_DATABASE_URL can run as non-owner app role
         admin_url = os.environ.get("TEST_ADMIN_DATABASE_URL", "").strip() or db_url

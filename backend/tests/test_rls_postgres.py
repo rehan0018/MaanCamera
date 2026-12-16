@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 
-from app.core.database import _apply_rls_context_on_begin, apply_rls_context
+from app.core.database import _apply_rls_context_on_begin, apply_rls_context, system_rls_scope
 from app.core.security import hash_password
 from app.modules.bookings.models import Booking
 from app.modules.enquiries.models import Enquiry, EnquiryRecipient
@@ -51,6 +51,21 @@ async def test_after_begin_hook_reapplies_rls_gucs_on_every_transaction():
     conn_unset = _FakeConnection("postgresql")
     _apply_rls_context_on_begin(_FakeSession(), None, conn_unset)  # type: ignore[arg-type]
     assert conn_unset.calls[0][1] == {"uid": "", "role": ""}
+
+
+@pytest.mark.asyncio
+async def test_system_rls_scope_restores_caller_context(db_session):
+    await apply_rls_context(db_session, user_id="u-pro-1", role="professional")
+    async with system_rls_scope(db_session):
+        assert db_session.sync_session.info["rls_user_role"] == "system"
+    assert db_session.sync_session.info["rls_user_role"] == "professional"
+    assert db_session.sync_session.info["rls_user_id"] == "u-pro-1"
+
+    with pytest.raises(RuntimeError):
+        async with system_rls_scope(db_session):
+            assert db_session.sync_session.info["rls_user_role"] == "system"
+            raise RuntimeError("boom")
+    assert db_session.sync_session.info["rls_user_role"] == "professional"
 
 
 @pytest.mark.asyncio
@@ -199,3 +214,14 @@ async def test_postgres_live_rls_and_after_commit_isolation(session_factory):
             await mut_s.execute(text("DELETE FROM audit_logs"))
             await mut_s.flush()
         await mut_s.rollback()
+
+    # Recipient professional CANNOT mutate customer enquiries directly under RLS WITH CHECK
+    async with session_factory() as pro_s:
+        await apply_rls_context(pro_s, user_id=str(pro_user_id), role="professional")
+        with pytest.raises(DBAPIError):
+            await pro_s.execute(
+                text("UPDATE enquiries SET title = 'Tampered Title' WHERE id = :eid"),
+                {"eid": enq_a_id},
+            )
+            await pro_s.flush()
+        await pro_s.rollback()

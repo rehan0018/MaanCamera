@@ -86,6 +86,35 @@ async def _lock_booking_then_payment(
     return booking, payment
 
 
+def _match_pending_order_replay(
+    open_payment: Payment | None,
+    *,
+    payment_type: str,
+    provider: str,
+    expected_amount: int,
+) -> CreatePaymentOrderResponse | None:
+    """Return an idempotent replay DTO when an existing pending order matches the stage and amount."""
+    if (
+        open_payment
+        and open_payment.payment_type == payment_type
+        and open_payment.provider == provider
+        and open_payment.amount_minor == expected_amount
+        and open_payment.provider_order_id
+    ):
+        return CreatePaymentOrderResponse(
+            payment_id=open_payment.id,
+            booking_id=open_payment.booking_id,
+            provider=open_payment.provider,
+            provider_order_id=open_payment.provider_order_id,
+            provider_key_id=settings.RAZORPAY_KEY_ID if provider == "razorpay" else None,
+            amount_minor=open_payment.amount_minor,
+            currency_code=open_payment.currency_code,
+            client_secret=None,
+            idempotent_replay=True,
+        )
+    return None
+
+
 class PaymentService:
     @staticmethod
     async def _create_razorpay_order(
@@ -232,23 +261,14 @@ class PaymentService:
         )
         open_payments = list((await db.execute(open_stmt)).scalars().all())
         for open_payment in open_payments:
-            if (
-                open_payment.payment_type == req.payment_type
-                and open_payment.provider == provider
-                and open_payment.amount_minor == expected_amount
-                and open_payment.provider_order_id
-            ):
-                return CreatePaymentOrderResponse(
-                    payment_id=open_payment.id,
-                    booking_id=open_payment.booking_id,
-                    provider=open_payment.provider,
-                    provider_order_id=open_payment.provider_order_id,
-                    provider_key_id=settings.RAZORPAY_KEY_ID if provider == "razorpay" else None,
-                    amount_minor=open_payment.amount_minor,
-                    currency_code=open_payment.currency_code,
-                    client_secret=None,
-                    idempotent_replay=True,
-                )
+            replay = _match_pending_order_replay(
+                open_payment,
+                payment_type=req.payment_type,
+                provider=provider,
+                expected_amount=expected_amount,
+            )
+            if replay:
+                return replay
         if open_payments:
             raise ConflictException(
                 "An open payment order is already pending for this booking. Complete or expire it before initiating another."
@@ -267,6 +287,8 @@ class PaymentService:
         else:
             provider_order_id = f"order_{provider}_{uuid.uuid4().hex[:12]}"
 
+        uid_str = str(current_user.id)
+        role_str = str(current_user.role)
         payment = Payment(
             id=payment_id,
             booking_id=req.booking_id,
@@ -277,8 +299,34 @@ class PaymentService:
             payment_status="pending",
             payment_type=req.payment_type,
         )
-        db.add(payment)
-        await db.flush()
+        try:
+            db.add(payment)
+            await db.flush()
+        except IntegrityError as exc:
+            # Concurrent request created the pending order first (e.g. without row-lock isolation)
+            await db.rollback()
+            await apply_rls_context(db, user_id=uid_str, role=role_str)
+            winner = (
+                await db.execute(
+                    select(Payment)
+                    .where(
+                        Payment.booking_id == req.booking_id,
+                        Payment.payment_status == "pending",
+                    )
+                    .order_by(Payment.created_at.desc())
+                )
+            ).scalars().first()
+            replay = _match_pending_order_replay(
+                winner,
+                payment_type=req.payment_type,
+                provider=provider,
+                expected_amount=expected_amount,
+            )
+            if replay:
+                return replay
+            raise ConflictException(
+                "An open payment order is already pending for this booking. Complete or expire it before initiating another."
+            ) from exc
 
         key_id = settings.RAZORPAY_KEY_ID if provider == "razorpay" else None
         if scoped_key:

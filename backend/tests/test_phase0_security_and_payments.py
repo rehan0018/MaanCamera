@@ -402,7 +402,6 @@ async def test_p0_cancelled_capture_overcapture_and_bank_transfer_confirm(
     client: AsyncClient, db_session: AsyncSession, seed_users
 ):
     from app.modules.bookings.models import Booking
-    from app.modules.quotations.models import Quotation
 
     cat = seed_users["category"]
     prof_profile = seed_users["professional_profile"]
@@ -497,16 +496,7 @@ async def test_p0_cancelled_capture_overcapture_and_bank_transfer_confirm(
     assert bal_ord.status_code == 201
     bal_order_id = bal_ord.json()["data"]["provider_order_id"]
 
-    # Create another booking on cancelled status and fire payment.captured webhook to simulate late gateway settle
-    pay2 = Payment(
-        booking_id=bk_id,
-        provider="mock",
-        provider_order_id=f"ord_cancelled_{uuid.uuid4().hex[:8]}",
-        amount_minor=100000,
-        payment_status="pending",
-        payment_type="balance",
-    )
-    db_session.add(pay2)
+    # Simulate booking cancelled before gateway sends late payment.captured webhook
     bk_row = await db_session.get(Booking, bk_id)
     assert bk_row is not None
     bk_row.booking_status = "cancelled"
@@ -534,4 +524,3 @@ async def test_p0_cancelled_capture_overcapture_and_bank_transfer_confirm(
     )
     assert wh_res.status_code == 200
     assert (await db_session.get(Booking, bk_id)).booking_status == "cancelled"
-    _ = Quotation  # keep static analyzer happy

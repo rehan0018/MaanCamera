@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.database import register_after_commit
+from app.core.database import register_after_commit, system_rls_scope
 from app.core.exceptions import (
     BusinessRuleViolationException,
     ConflictException,
@@ -120,8 +120,6 @@ class QuotationService:
         )
         db.add(quotation)
 
-        if enquiry.status == "open":
-            enquiry.status = "responded"
         if recipient and recipient.recipient_status == "sent":
             recipient.recipient_status = "quoted"
 
@@ -129,6 +127,11 @@ class QuotationService:
             await db.flush()
         except IntegrityError as exc:
             raise ConflictException("Quotation version conflict; please retry.") from exc
+
+        # Enquiries WITH CHECK permits customer/admin/system only; elevate strictly for validated status transition
+        if enquiry.status == "open":
+            async with system_rls_scope(db):
+                enquiry.status = "responded"
         customer = await db.get(User, enquiry.customer_id)
         if customer and customer.email:
             cust_email = customer.email

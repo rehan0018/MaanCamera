@@ -31,6 +31,7 @@ CUSTOM_POSTGRES_INDEXES = {
     "idx_prof_trgm_name",
     "idx_projects_trgm_title",
     "idx_portfolio_embeddings_hnsw",
+    "uq_payments_one_pending_per_booking",
 }
 
 
