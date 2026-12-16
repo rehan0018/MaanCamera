@@ -7,6 +7,8 @@ Create Date: 2026-12-16 12:00:00+00:00
 
 from collections.abc import Sequence
 
+import sqlalchemy as sa
+
 from alembic import op
 from app.core.config import settings
 
@@ -19,6 +21,15 @@ depends_on: str | Sequence[str] | None = None
 def upgrade() -> None:
     bind = op.get_bind()
     is_postgres = bind.dialect.name == "postgresql"
+
+    # 0. Widen users.totp_secret from VARCHAR(64) to Text for authenticated enc:v1:... payloads
+    op.alter_column(
+        "users",
+        "totp_secret",
+        existing_type=sa.String(length=64),
+        type_=sa.Text(),
+        existing_nullable=True,
+    )
 
     # 1. Gateway identifier uniqueness & non-negative/positive monetary CHECK constraints
     op.create_unique_constraint(
@@ -123,3 +134,10 @@ def downgrade() -> None:
     op.drop_constraint("ck_payments_amount_positive", "payments", type_="check")
     op.drop_constraint("uq_payments_provider_payment_id", "payments", type_="unique")
     op.drop_constraint("uq_payments_provider_order_id", "payments", type_="unique")
+    op.alter_column(
+        "users",
+        "totp_secret",
+        existing_type=sa.Text(),
+        type_=sa.String(length=64),
+        existing_nullable=True,
+    )

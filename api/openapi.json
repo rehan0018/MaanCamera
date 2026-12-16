@@ -3274,7 +3274,7 @@
         "properties": {
           "reference_id": {
             "type": "string",
-            "maxLength": 120,
+            "maxLength": 90,
             "minLength": 3,
             "title": "Reference Id"
           }

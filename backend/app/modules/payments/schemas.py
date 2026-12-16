@@ -53,7 +53,7 @@ class RefundRequest(BaseModel):
 
 
 class BankTransferConfirmRequest(BaseModel):
-    reference_id: str = Field(..., min_length=3, max_length=120)
+    reference_id: str = Field(..., min_length=3, max_length=90)
 
 
 class RefundResponse(BaseModel):

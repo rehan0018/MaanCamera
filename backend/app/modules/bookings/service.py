@@ -6,7 +6,7 @@ import uuid
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import register_after_commit
+from app.core.database import apply_rls_context, register_after_commit
 from app.core.exceptions import BusinessRuleViolationException, ForbiddenException, NotFoundException
 from app.integrations.notifications.mailer import send_email_notification
 from app.modules.bookings.models import Booking
@@ -214,6 +214,10 @@ class BookingService:
         booking.cancellation_reason = reason
 
         # Void any pending payment orders so cancelled bookings cannot be verified or paid
+        prev_uid = str(db.sync_session.info.get("rls_user_id") or "")
+        prev_role = str(db.sync_session.info.get("rls_user_role") or "")
+        if actor == "professional":
+            await apply_rls_context(db, user_id=prev_uid or None, role="system")
         open_payments = list(
             (
                 await db.execute(
@@ -227,6 +231,10 @@ class BookingService:
         )
         for open_p in open_payments:
             open_p.payment_status = "failed"
+        if open_payments and actor == "professional":
+            await db.flush()
+        if actor == "professional":
+            await apply_rls_context(db, user_id=prev_uid or None, role=prev_role or None)
 
         db.add(
             AuditLog(

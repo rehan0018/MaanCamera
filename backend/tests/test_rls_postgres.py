@@ -14,6 +14,7 @@ from app.modules.bookings.models import Booking
 from app.modules.enquiries.models import Enquiry, EnquiryRecipient
 from app.modules.identity.models import User
 from app.modules.payments.models import Payment, PaymentLedgerEntry
+from app.modules.platform.models import AuditLog
 from app.modules.professionals.models import Category, ProfessionalProfile
 from app.modules.quotations.models import Quotation
 
@@ -178,12 +179,12 @@ async def test_postgres_live_rls_and_after_commit_isolation(session_factory):
     # Append-only DB protection on payment_ledger_entries & audit_logs (BE-014)
     async with session_factory() as append_s:
         await apply_rls_context(append_s, role="system")
-        await append_s.execute(
-            text(
-                "INSERT INTO audit_logs (id, action, resource_type, metadata, created_at) "
-                "VALUES (:id, 'rls_test', 'system', '{}'::jsonb, now())"
-            ),
-            {"id": str(uuid.uuid4())},
+        append_s.add(
+            AuditLog(
+                action="rls_test",
+                resource_type="system",
+                metadata_payload={},
+            )
         )
         await append_s.commit()
 
