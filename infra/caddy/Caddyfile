@@ -20,7 +20,9 @@
 	@metrics_blocked {
 		path /metrics /metrics/*
 	}
-	respond @metrics_blocked 403
+	handle @metrics_blocked {
+		respond 403
+	}
 
 	# Media Object Storage Proxy (SeaweedFS):
 	# 1. Signed presigned PUT uploads to either bucket (SigV4 signature required)
@@ -62,7 +64,9 @@
 	@media_blocked {
 		path /mc-public-portfolios/* /mc-private-originals/*
 	}
-	respond @media_blocked 403
+	handle @media_blocked {
+		respond 403
+	}
 
 	@api_paths {
 		path /api/* /health /ready

@@ -394,11 +394,13 @@ jobs:
           PAYMENT_PROVIDER: bank_transfer
         run: |
           set -euo pipefail
+          last_cmd="init"
+          trap 'last_cmd=$BASH_COMMAND' DEBUG
           dump_diag() {
             rc=$?
             status_line=$(docker compose -f docker-compose.prod.yml ps -a --format '{{.Service}}={{.State}}({{.ExitCode}})' 2>/dev/null | tr '\n' ' ' || true)
-            init_logs=$(docker compose -f docker-compose.prod.yml logs --no-color --tail=15 seaweedfs_config seaweedfs_init migrate backend frontend caddy 2>/dev/null | tail -n 15 | tr '\n' ' ' || true)
-            echo "::error::Prod compose failed (exit=$rc) services=[$status_line] init_tail=[$init_logs]"
+            be_tail=$(docker compose -f docker-compose.prod.yml logs --no-color --tail=12 backend 2>/dev/null | tr '\n' ' ' || true)
+            echo "::error::Prod compose failed at [$last_cmd] (exit=$rc) services=[$status_line] backend_tail=[$be_tail]"
             docker compose -f docker-compose.prod.yml ps -a || true
             docker compose -f docker-compose.prod.yml logs --no-color --tail=80 || true
             docker compose -f docker-compose.prod.yml down -v --remove-orphans || true
@@ -426,12 +428,17 @@ jobs:
           echo "Prod /ready response: $READY_BODY"
           echo "$READY_BODY" | grep -q '"database":"connected"'
           echo "$READY_BODY" | grep -q '"cache":"connected"'
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/)" = "200"
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/docs)" = "404"
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/metrics)" = "403"
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/mc-private-originals/secret.webp)" = "403"
+          home_code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/)
+          docs_code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/docs)
+          metrics_code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/metrics)
+          priv_code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/mc-private-originals/secret.webp)
+          echo "Caddy codes: home=$home_code docs=$docs_code metrics=$metrics_code priv=$priv_code"
+          test "$home_code" = "200"
+          test "$docs_code" = "404"
+          test "$metrics_code" = "403"
+          test "$priv_code" = "403"
           docker compose -f docker-compose.prod.yml exec -T backend curl -fsS http://127.0.0.1:8000/metrics | grep -q "maancamera_up 1"
-          docker compose -f docker-compose.prod.yml run --rm --no-deps offsite_backup python /scripts/offsite_backup.py
+          docker compose -f docker-compose.prod.yml run --rm --no-deps -T --entrypoint python offsite_backup /scripts/offsite_backup.py
 
   security-secrets-scan:
     name: Secret & Credential Scan (Gitleaks)
