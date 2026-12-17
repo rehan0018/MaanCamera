@@ -487,13 +487,20 @@ jobs:
 
       - name: Trivy Container Vulnerability Scan & CycloneDX SBOM Generation
         run: |
+          set -euo pipefail
           mkdir -p sbom-out
           for target in backend frontend; do
             IMG="ghcr.io/${{ github.repository_owner }}/maancamera-${target}:${{ github.sha }}"
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-              aquasec/trivy:0.58.2 image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMG"
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/sbom-out:/out" \
-              aquasec/trivy:0.58.2 image --format cyclonedx --output "/out/${target}-sbom.cdx.json" "$IMG"
+              aquasec/trivy:0.77.0 image --format cyclonedx --output "/out/${target}-sbom.cdx.json" "$IMG"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/sbom-out:/out" \
+              aquasec/trivy:0.77.0 image --severity HIGH,CRITICAL --ignore-unfixed --format json --output "/out/${target}-vuln.json" "$IMG"
+            if ! docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              aquasec/trivy:0.77.0 image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMG"; then
+              summary=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("; ".join(f"{r.get(\"Target\")}:{v.get(\"VulnerabilityID\")}:{v.get(\"PkgName\")}={v.get(\"InstalledVersion\")}->{v.get(\"FixedVersion\")}" for r in d.get("Results",[]) for v in (r.get("Vulnerabilities") or [])))' "sbom-out/${target}-vuln.json" || true)
+              echo "::error::Trivy found fixable HIGH/CRITICAL CVEs in ${target}: ${summary}"
+              exit 1
+            fi
           done
 
       - name: Upload CycloneDX SBOM Artifacts
