@@ -17,10 +17,12 @@ from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
 from app.core.database import apply_rls_context
+from app.core.observability import init_sentry
 from app.integrations.storage.s3 import storage_service
 from app.modules.portfolios.models import MediaAsset, Project
 
 logger = logging.getLogger("maancamera_workers")
+init_sentry()
 
 # Guard against decompression bomb attacks on untrusted image uploads
 Image.MAX_IMAGE_PIXELS = 40_000_000

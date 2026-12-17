@@ -430,8 +430,9 @@ class PaymentService:
         reason: str,
         *,
         actor_user_id: uuid.UUID | None = None,
+        already_refunded_before: int = 0,
     ) -> None:
-        """Append immutable refund debit and proportional commission/payout-hold reversals."""
+        """Append immutable refund debit and exact cumulative commission/payout-hold reversals."""
         db.add(
             PaymentLedgerEntry(
                 booking_id=booking.id,
@@ -444,7 +445,11 @@ class PaymentService:
                 notes=reason,
             )
         )
-        rev_commission = (refund.amount_minor * settings.PLATFORM_COMMISSION_BPS) // 10_000
+        cum_comm_before = (already_refunded_before * settings.PLATFORM_COMMISSION_BPS) // 10_000
+        cum_comm_after = (
+            (already_refunded_before + refund.amount_minor) * settings.PLATFORM_COMMISSION_BPS
+        ) // 10_000
+        rev_commission = max(0, cum_comm_after - cum_comm_before)
         rev_payable = refund.amount_minor - rev_commission
         if rev_commission > 0:
             db.add(
@@ -799,6 +804,7 @@ class PaymentService:
                                     refund=ref_row,
                                     reason="Webhook refund processed",
                                     actor_user_id=None,
+                                    already_refunded_before=already_refunded,
                                 )
                                 booking.paid_amount_minor = max(
                                     0, (booking.paid_amount_minor or 0) - refund_amount
@@ -899,6 +905,7 @@ class PaymentService:
             refund=refund,
             reason=req.reason,
             actor_user_id=current_user.id,
+            already_refunded_before=already_refunded,
         )
         booking.paid_amount_minor = max(0, (booking.paid_amount_minor or 0) - req.amount_minor)
         if already_refunded + req.amount_minor == payment.amount_minor:

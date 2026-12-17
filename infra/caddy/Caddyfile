@@ -1,7 +1,7 @@
 # MaanCamera Production Edge Reverse Proxy (Caddy 2)
 # Handles automatic TLS termination, security headers, body bounds, and API/Web routing.
 
-{$APP_DOMAIN:localhost} {
+{$CADDY_SITE_ADDRESS:{$APP_DOMAIN:localhost}} {
 	encode gzip zstd
 
 	header {

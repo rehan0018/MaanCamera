@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -251,10 +252,13 @@ export default function HomePage() {
                 >
                   <div className="relative h-48 w-full overflow-hidden bg-gradient-to-br from-[#1b1c26] to-[#111218] flex items-center justify-center">
                     {imgUrl ? (
-                      <img
+                      <Image
                         src={imgUrl}
                         alt={pro.display_name}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        fill
+                        sizes="(max-width: 768px) 100vw, 33vw"
+                        unoptimized
+                        className="object-cover group-hover:scale-105 transition-transform duration-500"
                       />
                     ) : (
                       <Camera className="w-10 h-10 text-white/20" />

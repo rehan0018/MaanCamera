@@ -3,18 +3,17 @@
 ## 1. Reverse Proxy, Monitoring & Network Isolation
 - Public ingress is terminated exclusively by Caddy (`infra/caddy/Caddyfile`) on ports `80`/`443`.
 - Backend (`:8000`) and Frontend (`:3000`) use `expose:` on `maancamera_edge` with zero host port bindings and memory/CPU resource limits across all production services.
-- Postgres, Valkey, SeaweedFS, Ollama, Prometheus, Loki, and Grafana operate exclusively inside `maancamera_internal` (`internal: true`).
-- `/metrics` is blocked at the Caddy edge (`403 Forbidden`) and scraped internally by Prometheus, which evaluates `infra/monitoring/alerts.yml` (including P95 latency alert `MaanCameraHighP95Latency` over `maancamera_http_request_duration_seconds_bucket`).
-- Enable the full FOSS observability stack (`prometheus`, `loki`, `grafana`) using:
+- Postgres, Valkey, SeaweedFS, Ollama, Prometheus, Alertmanager, Promtail, Loki, Grafana, and exporters operate exclusively inside `maancamera_internal` (`internal: true`).
+- `/metrics` is blocked at the Caddy edge (`403 Forbidden`) and scraped internally by Prometheus across multiprocess workers (`PROMETHEUS_MULTIPROC_DIR`), alongside `postgres_exporter`, `valkey_exporter`, and `celery_exporter`, evaluating `infra/monitoring/alerts.yml` and routing notifications via `infra/monitoring/alertmanager.yml` (`ALERT_WEBHOOK_URL`). Promtail (`infra/monitoring/promtail.yml`) ships container logs directly to Loki.
+- Enable the full FOSS observability stack (`prometheus`, `alertmanager`, `loki`, `promtail`, `grafana`, exporters) using:
   ```bash
   docker compose -f docker-compose.prod.yml --profile monitoring up -d
   ```
-- Optional FOSS error reporting (`SENTRY_DSN` pointing to GlitchTip or self-hosted Sentry) can be set in production `.env`; unhandled `500` errors post asynchronous store envelopes from `app/main.py` without third-party proprietary SDK lock-in.
+- Optional FOSS error reporting (`SENTRY_DSN` pointing to GlitchTip or self-hosted Sentry) initializes official `sentry-sdk` in `app/core/observability.py` with `data_collection` off (`user_info`, `cookies`, `http_headers`, `http_bodies`, `stack_frame_variables`) and `scrub_sentry_event` PII masking.
 
-## 2. Database Backup & Verified Restore Drill
+## 2. Database Backup, WAL Archiving & Verified Restore Drill
 Use PostgreSQL 16 client tools matching the `pgvector/pgvector:pg16` database container so `pg_dump` / `pg_restore` major versions stay aligned.
-- Production Compose includes an automated `db_backup` service running `infra/scripts/backup.sh` every 24 hours against `postgres` and writing `.dump` + `.sha256` artifacts into `postgres_prod_backups`.
-- Before customer launch on a live VPS, configure offsite replication of `postgres_prod_backups` (or enable PostgreSQL `archive_mode=on` / PgBackRest continuous WAL archiving to off-host S3-compatible storage) and wire an external healthcheck monitor.
+- Production Compose configures PostgreSQL `wal_level=replica` and `archive_mode=on` archiving WAL segments into `postgres_prod_wal`, runs daily `pg_dump` (`db_backup` -> `postgres_prod_backups`), and runs `offsite_backup` (`infra/scripts/offsite_backup.py`) to replicate dumps, `.sha256` manifests, WAL archives, and SeaweedFS media buckets (`mc-public-portfolios`, `mc-private-originals`) to off-host S3-compatible storage (`S3_BACKUP_BUCKET`).
 1. Manual compressed PostgreSQL dump + SHA-256 checksum:
    ```bash
    POSTGRES_USER=maancamera POSTGRES_DB=maancamera_db BACKUP_DIR=/var/backups/maancamera ./infra/scripts/backup.sh

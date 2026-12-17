@@ -610,6 +610,19 @@ async def test_payments_concurrency_razorpay_webhooks_and_reconciliation(
         assert summary.status_code == 200
         assert summary.json()["data"]["paid_amount_minor"] == 0
         assert summary.json()["data"]["payments"][0]["payment_status"] == "refunded"
+        full_entries = summary.json()["data"]["ledger_entries"]
+        net_comm = sum(
+            e["amount_minor"] if e["direction"] == "debit" else -e["amount_minor"]
+            for e in full_entries
+            if e["entry_type"] == "platform_commission"
+        )
+        net_hold = sum(
+            e["amount_minor"] if e["direction"] == "credit" else -e["amount_minor"]
+            for e in full_entries
+            if e["entry_type"] == "payout_hold"
+        )
+        assert net_comm == 0
+        assert net_hold == 0
     finally:
         settings.RAZORPAY_KEY_ID = orig_key_id
         settings.RAZORPAY_KEY_SECRET = orig_key_sec
@@ -618,6 +631,8 @@ async def test_payments_concurrency_razorpay_webhooks_and_reconciliation(
 
 @pytest.mark.asyncio
 async def test_metrics_endpoint_exposes_prometheus_histograms_and_sentry_hook(client: AsyncClient):
+    from app.core.observability import scrub_sentry_event
+
     await client.get("http://testserver/health")
     res = await client.get("http://testserver/metrics")
     assert res.status_code == 200
@@ -625,6 +640,35 @@ async def test_metrics_endpoint_exposes_prometheus_histograms_and_sentry_hook(cl
     assert 'maancamera_http_requests_total{method="GET",path="/health",status="200"}' in res.text
     assert 'maancamera_http_request_duration_seconds_bucket{le="0.5"}' in res.text
     assert "maancamera_http_request_duration_seconds_count" in res.text
+
+    raw_event = {
+        "message": "Failure for customer@example.com phone +919876543210",
+        "user": {"email": "customer@example.com", "ip_address": "1.2.3.4"},
+        "request": {
+            "cookies": {"mc_session": "secret-session-cookie"},
+            "data": {"password": "SuperSecretPassword!"},
+            "headers": {"Authorization": "Bearer secret", "User-Agent": "pytest"},
+        },
+        "exception": {
+            "values": [
+                {
+                    "type": "RuntimeError",
+                    "value": "Failed login customer@example.com +919876543210",
+                    "stacktrace": {"frames": [{"filename": "app.py", "vars": {"secret": "123"}}]},
+                }
+            ]
+        },
+        "breadcrumbs": {"values": [{"message": "User +919876543210 clicked", "data": {"body": "x"}}]},
+    }
+    scrubbed = scrub_sentry_event(raw_event)
+    assert "user" not in scrubbed
+    assert "customer@example.com" not in scrubbed["message"]
+    assert "9876543210" not in scrubbed["message"]
+    assert "cookies" not in scrubbed["request"]
+    assert "data" not in scrubbed["request"]
+    assert scrubbed["request"]["headers"]["Authorization"] == "[REDACTED]"
+    assert "vars" not in scrubbed["exception"]["values"][0]["stacktrace"]["frames"][0]
+    assert "9876543210" not in scrubbed["exception"]["values"][0]["value"]
 
 
 @pytest.mark.asyncio

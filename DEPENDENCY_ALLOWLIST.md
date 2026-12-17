@@ -25,6 +25,8 @@ Every runtime dependency used in the MaanCamera codebase has been vetted for com
 | `passlib[argon2]` | `>=1.7.4` | BSD-3-Clause | Argon2id secure password hashing |
 | `python-jose[cryptography]`| `>=3.3.0` | MIT | Secure token encoding and verification |
 | `httpx` | `>=0.27.0` | BSD-3-Clause | Async HTTP client for Ollama & external APIs |
+| `prometheus-client` | `>=0.21.0` | Apache-2.0 | Multiprocess Prometheus metrics instrumentation |
+| `sentry-sdk` | `>=2.19.0` | MIT | Open-source error reporting SDK (GlitchTip/Sentry compatible) |
 | `pytest` | `>=8.1.1` | MIT | Unit and integration testing |
 | `ruff` | `>=0.3.4` | MIT | Ultra-fast Python linter and formatter |
 

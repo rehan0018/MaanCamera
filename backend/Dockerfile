@@ -1,4 +1,5 @@
-FROM python:3.11-slim
+# Multi-stage hardened production build for MaanCamera FastAPI backend & Celery workers
+FROM python:3.11-slim AS builder
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -7,27 +8,37 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# Install system dependencies (libpq for PostgreSQL, curl for healthchecks)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     libpq-dev \
-    curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Install locked dependencies via uv
 COPY pyproject.toml uv.lock README.md ./
 RUN pip install --no-cache-dir uv && \
     uv sync --frozen --no-dev --no-install-project
 
-# Create unprivileged application user
-RUN useradd -m -u 1000 appuser
-
-# Copy application source and install project into locked venv
 COPY . .
-RUN uv sync --frozen --no-dev && \
-    chown -R appuser:appuser /app
+RUN uv sync --frozen --no-dev
 
-ENV PATH="/app/.venv/bin:$PATH"
+FROM python:3.11-slim AS runtime
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PATH="/app/.venv/bin:$PATH" \
+    PYTHONPATH="/app"
+
+WORKDIR /app
+
+RUN apt-get update && \
+    apt-get upgrade -y && \
+    apt-get install -y --no-install-recommends libpq5 curl && \
+    rm -rf /var/lib/apt/lists/* && \
+    useradd -m -u 1000 appuser
+
+COPY --from=builder /app/.venv /app/.venv
+COPY --from=builder /app /app
+RUN chown -R appuser:appuser /app
+
 USER appuser
 
 EXPOSE 8000

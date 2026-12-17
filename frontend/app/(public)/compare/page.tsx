@@ -28,12 +28,12 @@ function CompareContent() {
       .then((res) => {
         const list = Array.isArray(res.data?.results) ? res.data.results : [];
         setCandidates(list);
-        if (selectedIds.length === 0 && list.length >= 2) {
-          setSelectedIds(list.slice(0, 3).map((p) => p.id));
-        }
+        setSelectedIds((prev) =>
+          prev.length === 0 && list.length >= 2 ? list.slice(0, 3).map((p) => p.id) : prev
+        );
       })
       .catch((err: unknown) => setError(getErrorMessage(err, "Unable to fetch professionals for comparison.")));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     async function loadMatrix() {

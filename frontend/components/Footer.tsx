@@ -13,7 +13,7 @@ export default function Footer() {
             <span className="font-bold text-base text-white">MAANCAMERA</span>
           </div>
           <p className="text-xs text-gray-400 leading-relaxed mb-4">
-            India's trusted AI-powered marketplace connecting clients with verified wedding, commercial, portrait, and cinematic visual storytellers.
+            India&apos;s trusted AI-powered marketplace connecting clients with verified wedding, commercial, portrait, and cinematic visual storytellers.
           </p>
           <div className="flex items-center gap-2 text-xs text-emerald-400 font-medium">
             <ShieldCheck className="w-4 h-4" />

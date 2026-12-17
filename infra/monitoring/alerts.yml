@@ -27,3 +27,30 @@ groups:
         annotations:
           summary: "HTTP p95 latency above 1.5s"
           description: "95th percentile HTTP request duration exceeded 1.5 seconds over 5 minutes."
+
+      - alert: MaanCameraPostgresDown
+        expr: pg_up == 0 or absent(pg_up)
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL database exporter reports database unreachable"
+          description: "postgres_exporter failed to reach PostgreSQL for 1 minute."
+
+      - alert: MaanCameraValkeyDown
+        expr: redis_up == 0 or absent(redis_up)
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Valkey cache/broker unreachable"
+          description: "valkey_exporter failed to reach Valkey for 1 minute."
+
+      - alert: MaanCameraScrapeTargetDown
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prometheus scrape target {{ $labels.job }} is down"
+          description: "Scrape target {{ $labels.instance }} in job {{ $labels.job }} has been down for 2 minutes."

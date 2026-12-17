@@ -1,6 +1,7 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -236,15 +237,18 @@ function SearchContent() {
     }
   }, []);
 
+  const latestAiQueryRef = useRef(aiQuery);
+  latestAiQueryRef.current = aiQuery;
+
   useEffect(() => {
     if (!aiMode) {
       fetchProfiles();
-    } else if (aiQuery.trim()) {
-      runAiSearch(aiQuery);
+    } else if (latestAiQueryRef.current.trim()) {
+      runAiSearch(latestAiQueryRef.current);
     } else {
       setLoading(false);
     }
-  }, [aiMode, fetchProfiles]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [aiMode, fetchProfiles, runAiSearch]);
 
   const toggleShortlist = (id: string) => {
     if (shortlist.includes(id)) {
@@ -512,7 +516,14 @@ function SearchContent() {
                   >
                     <div className="w-full md:w-56 h-44 rounded-xl overflow-hidden shrink-0 bg-gradient-to-br from-[#1b1c26] to-[#111218] relative flex items-center justify-center">
                       {pro.image ? (
-                        <img src={pro.image} alt={pro.name} className="w-full h-full object-cover" />
+                        <Image
+                          src={pro.image}
+                          alt={pro.name}
+                          fill
+                          sizes="(max-width: 768px) 100vw, 224px"
+                          unoptimized
+                          className="object-cover"
+                        />
                       ) : (
                         <Camera className="w-10 h-10 text-white/20" />
                       )}

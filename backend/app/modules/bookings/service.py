@@ -150,6 +150,8 @@ class BookingService:
             raise ForbiddenException("Only the booking customer or admin may mark a booking complete.")
 
         previous_status = booking.booking_status
+        if previous_status == "disputed" and actor != "admin":
+            raise ForbiddenException("Only an admin may resolve a disputed booking as completed.")
         is_admin_dispute_resolution = previous_status == "disputed" and actor == "admin"
         if previous_status not in ("confirmed", "in_progress") and not is_admin_dispute_resolution:
             raise BusinessRuleViolationException("Only confirmed or in-progress bookings can be completed.")

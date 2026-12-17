@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -314,9 +315,16 @@ function ProfileDetailContent() {
                 {Array.isArray(proj.media_assets) && proj.media_assets.length > 0 ? (
                   <div className="grid grid-cols-2 gap-2">
                     {proj.media_assets.map((asset: MediaAssetItem) => (
-                      <div key={asset.id} className="h-36 rounded-xl overflow-hidden bg-black/40 border border-white/5 flex items-center justify-center">
+                      <div key={asset.id} className="relative h-36 rounded-xl overflow-hidden bg-black/40 border border-white/5 flex items-center justify-center">
                         {asset.public_url ? (
-                          <img src={asset.public_url} alt={proj.title} className="w-full h-full object-cover" />
+                          <Image
+                            src={asset.public_url}
+                            alt={proj.title}
+                            fill
+                            sizes="(max-width: 768px) 50vw, 25vw"
+                            unoptimized
+                            className="object-cover"
+                          />
                         ) : (
                           <div className="text-[11px] text-gray-400 text-center px-2">
                             <Camera className="w-5 h-5 mx-auto mb-1 text-gray-400" />

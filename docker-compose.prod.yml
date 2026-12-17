@@ -5,12 +5,24 @@ services:
   postgres:
     image: pgvector/pgvector:pg16
     restart: always
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - >
+        mkdir -p /wal_archive &&
+        chown postgres:postgres /wal_archive &&
+        chmod 0755 /wal_archive &&
+        exec docker-entrypoint.sh postgres
+        -c wal_level=replica
+        -c archive_mode=on
+        -c archive_timeout=300
+        -c "archive_command=test ! -f /wal_archive/%f && cp %p /wal_archive/%f && chmod 0644 /wal_archive/%f"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
     volumes:
       - postgres_prod_data:/var/lib/postgresql/data
+      - postgres_prod_wal:/wal_archive
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 10s
@@ -171,13 +183,17 @@ services:
       dockerfile: Dockerfile
     user: "1000:1000"
     restart: always
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2 --proxy-headers --forwarded-allow-ips="${FORWARDED_ALLOW_IPS:-172.16.0.0/12,127.0.0.1}"
+    command:
+      - "sh"
+      - "-c"
+      - "rm -rf /tmp/prom_multiproc/* && mkdir -p /tmp/prom_multiproc && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2 --proxy-headers --forwarded-allow-ips=\"${FORWARDED_ALLOW_IPS:-172.16.0.0/12,127.0.0.1}\""
     expose:
       - "8000"
     environment:
       - ENVIRONMENT=production
       - DEBUG=false
       - COOKIE_SECURE=true
+      - PROMETHEUS_MULTIPROC_DIR=/tmp/prom_multiproc
       - APP_DOMAIN=${APP_DOMAIN:?APP_DOMAIN is required}
       - FRONTEND_URL=${FRONTEND_URL:-https://${APP_DOMAIN}}
       - BACKEND_URL=${BACKEND_URL:-https://${APP_DOMAIN}}
@@ -336,14 +352,15 @@ services:
       - POSTGRES_DB=${POSTGRES_DB:?POSTGRES_DB is required}
       - PG_HOST=postgres
       - BACKUP_DIR=/backups
+      - WAL_ARCHIVE_DIR=/wal_archive
       - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-14}
-      - S3_BACKUP_BUCKET=${S3_BACKUP_BUCKET:-}
     volumes:
       - postgres_prod_backups:/backups
+      - postgres_prod_wal:/wal_archive
       - ./infra/scripts:/scripts:ro
     entrypoint: ["/bin/bash", "-c"]
     command:
-      - "while true; do /scripts/backup.sh || echo '[backup] ERROR'; sleep 86400; done"
+      - "while true; do bash /scripts/backup.sh || echo '[backup] ERROR'; sleep 86400; done"
     deploy:
       resources:
         limits:
@@ -352,6 +369,48 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    networks:
+      - maancamera_internal
+
+  offsite_backup:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    user: "1000:1000"
+    restart: always
+    environment:
+      - BACKUP_DIR=/backups
+      - WAL_ARCHIVE_DIR=/wal_archive
+      - S3_BACKUP_BUCKET=${S3_BACKUP_BUCKET:-}
+      - S3_BACKUP_ENDPOINT_URL=${S3_BACKUP_ENDPOINT_URL:-}
+      - S3_BACKUP_REGION=${S3_BACKUP_REGION:-ap-south-1}
+      - S3_BACKUP_ACCESS_KEY_ID=${S3_BACKUP_ACCESS_KEY_ID:-}
+      - S3_BACKUP_SECRET_ACCESS_KEY=${S3_BACKUP_SECRET_ACCESS_KEY:-}
+      - SOURCE_S3_ENDPOINT_URL=http://seaweedfs:8333
+      - SOURCE_S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID is required}
+      - SOURCE_S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY is required}
+      - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID is required}
+      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY is required}
+      - S3_BUCKET_PUBLIC_PORTFOLIOS=${S3_BUCKET_PUBLIC_PORTFOLIOS:-mc-public-portfolios}
+      - S3_BUCKET_PRIVATE_UPLOADS=${S3_BUCKET_PRIVATE_UPLOADS:-mc-private-originals}
+      - S3_REGION=${S3_REGION:-ap-south-1}
+    volumes:
+      - postgres_prod_backups:/backups:ro
+      - postgres_prod_wal:/wal_archive:ro
+      - ./infra/scripts:/scripts:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "while true; do python /scripts/offsite_backup.py || echo '[offsite-backup] ERROR'; sleep 3600; done"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+    depends_on:
+      postgres:
+        condition: service_healthy
+      seaweedfs_init:
+        condition: service_completed_successfully
     networks:
       - maancamera_internal
 
@@ -398,6 +457,7 @@ services:
       - "443:443"
     environment:
       - APP_DOMAIN=${APP_DOMAIN:?APP_DOMAIN is required}
+      - CADDY_SITE_ADDRESS=${CADDY_SITE_ADDRESS:-}
     volumes:
       - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -473,9 +533,99 @@ services:
     networks:
       - maancamera_internal
 
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    profiles: ["monitoring"]
+    restart: always
+    environment:
+      - ALERT_WEBHOOK_URL=${ALERT_WEBHOOK_URL:-}
+    volumes:
+      - ./infra/monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml.tmpl:ro
+      - ./infra/scripts/alertmanager-start.sh:/scripts/alertmanager-start.sh:ro
+      - alertmanager_prod_data:/alertmanager
+    entrypoint: ["/bin/sh", "/scripts/alertmanager-start.sh"]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+    networks:
+      - maancamera_internal
+
+  promtail:
+    image: grafana/promtail:3.3.1
+    profiles: ["monitoring"]
+    restart: always
+    command: -config.file=/etc/promtail/config.yml
+    volumes:
+      - ./infra/monitoring/promtail.yml:/etc/promtail/config.yml:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+    depends_on:
+      - loki
+    networks:
+      - maancamera_internal
+
+  postgres_exporter:
+    image: prometheuscommunity/postgres-exporter:v0.16.0
+    profiles: ["monitoring"]
+    restart: always
+    environment:
+      - DATA_SOURCE_NAME=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - maancamera_internal
+
+  valkey_exporter:
+    image: oliver006/redis_exporter:v1.66.0
+    profiles: ["monitoring"]
+    restart: always
+    environment:
+      - REDIS_ADDR=redis://valkey:6379
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+    depends_on:
+      valkey:
+        condition: service_healthy
+    networks:
+      - maancamera_internal
+
+  celery_exporter:
+    image: danihodovic/celery-exporter:0.10.2
+    profiles: ["monitoring"]
+    restart: always
+    environment:
+      - CE_BROKER_URL=redis://valkey:6379/1
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+    depends_on:
+      valkey:
+        condition: service_healthy
+    networks:
+      - maancamera_internal
+
 volumes:
   postgres_prod_data:
   postgres_prod_backups:
+  postgres_prod_wal:
   valkey_prod_data:
   seaweedfs_config:
   seaweedfs_prod_data:
@@ -485,6 +635,7 @@ volumes:
   prometheus_prod_data:
   loki_prod_data:
   grafana_prod_data:
+  alertmanager_prod_data:
 
 networks:
   maancamera_internal:

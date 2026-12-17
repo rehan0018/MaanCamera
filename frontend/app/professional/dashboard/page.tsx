@@ -97,7 +97,7 @@ export default function ProfessionalDashboard() {
       const [catRes, profRes] = await Promise.all([api.getCategories(), api.getMyProfile()]);
       const cats = Array.isArray(catRes.data) ? catRes.data : [];
       setCategories(cats);
-      if (cats[0]?.id && !svcCategoryId) setSvcCategoryId(cats[0].id);
+      if (cats[0]?.id) setSvcCategoryId((prev) => prev || cats[0].id);
 
       const p = profRes.data;
       setProfile(p);
@@ -125,15 +125,15 @@ export default function ProfessionalDashboard() {
       );
       const flatProjs = projBatches.flatMap((b) => (Array.isArray(b.data) ? b.data : []));
       setProjects(flatProjs);
-      if (flatProjs[0]?.id && !uploadProjectId) {
-        setUploadProjectId(flatProjs[0].id);
+      if (flatProjs[0]?.id) {
+        setUploadProjectId((prev) => prev || flatProjs[0].id);
       }
     } catch (err: unknown) {
       setError(getErrorMessage(err, "Unable to load studio workspace."));
     } finally {
       setLoading(false);
     }
-  }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [user]);
 
   useEffect(() => {
     if (!authLoading && user && (user.role === "professional" || user.role === "admin")) {

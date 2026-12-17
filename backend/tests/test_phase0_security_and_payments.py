@@ -384,8 +384,22 @@ async def test_payments_razorpay_order_duplicates_webhooks_refund_and_ledger(
     assert summary.status_code == 200
     sdata = summary.json()["data"]
     assert sdata["paid_amount_minor"] == 150000
-    entry_types = {e["entry_type"] for e in sdata["ledger_entries"]}
+    entries = sdata["ledger_entries"]
+    entry_types = {e["entry_type"] for e in entries}
     assert {"payment_captured", "platform_commission", "payout_hold", "refund_issued"} <= entry_types
+    # Net commission (debit - credit reversal) = 25000 - 10000 = 15000; net hold = 225000 - 90000 = 135000
+    net_comm = sum(
+        e["amount_minor"] if e["direction"] == "debit" else -e["amount_minor"]
+        for e in entries
+        if e["entry_type"] == "platform_commission"
+    )
+    net_hold = sum(
+        e["amount_minor"] if e["direction"] == "credit" else -e["amount_minor"]
+        for e in entries
+        if e["entry_type"] == "payout_hold"
+    )
+    assert net_comm == 15000
+    assert net_hold == 135000
 
     # Admin review moderation rejects non-admins (SEC-04)
     await client.post(

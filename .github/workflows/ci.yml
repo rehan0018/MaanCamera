@@ -112,6 +112,10 @@ jobs:
         working-directory: backend
         run: uv run mypy app
 
+      - name: Python Dependency Vulnerability Scan (pip-audit)
+        working-directory: backend
+        run: uv run pip-audit --local --skip-editable
+
       - name: Apply Alembic Migrations, Check Schema Drift & Run Seed
         working-directory: backend
         run: |
@@ -150,6 +154,10 @@ jobs:
       - name: Dependency Security Audit
         working-directory: frontend
         run: pnpm audit --audit-level=high
+
+      - name: ESLint & Accessibility Check
+        working-directory: frontend
+        run: pnpm run lint
 
       - name: TypeScript Typecheck
         working-directory: frontend
@@ -309,9 +317,10 @@ jobs:
         run: |
           docker compose -f docker-compose.prod.yml config -q
           docker compose -f docker-compose.prod.yml --profile monitoring config -q
+          sh -n infra/scripts/alertmanager-start.sh
           bash -n infra/scripts/backup.sh
           bash -n infra/scripts/restore_verify.sh
-          python3 -m py_compile infra/scripts/seaweedfs_init.py
+          python3 -m py_compile infra/scripts/seaweedfs_init.py infra/scripts/offsite_backup.py
 
       - name: Set up Python 3.11 & Install uv
         uses: actions/setup-python@v5
@@ -364,10 +373,64 @@ jobs:
               bash infra/scripts/restore_verify.sh "$DUMP_PATH"
             '
 
-  docker-build-and-publish:
-    name: Build Docker Images & Deploy Pipeline
+      - name: Full Production Compose Boot & Caddy Edge Verification (T-11 / T-03)
+        env:
+          POSTGRES_USER: maancamera
+          POSTGRES_PASSWORD: ci_prod_postgres_password_2026
+          POSTGRES_DB: maancamera_db
+          APP_DB_USER: maancamera_app
+          APP_DB_PASSWORD: ci_prod_app_password_2026
+          SECRET_KEY: prod-ci-smoke-secret-key-at-least-32-chars-long
+          CSRF_SECRET: prod-ci-smoke-csrf-key-at-least-32-chars-long-val
+          S3_ACCESS_KEY_ID: ci_s3_admin_key
+          S3_SECRET_ACCESS_KEY: ci_s3_strong_secret_key_2026
+          S3_PUBLIC_ENDPOINT_URL: https://example.com
+          NEXT_PUBLIC_BACKEND_URL: https://example.com/api/v1
+          FRONTEND_URL: https://example.com
+          BACKEND_URL: https://example.com
+          CORS_ORIGINS: '["https://example.com"]'
+          APP_DOMAIN: example.com
+          CADDY_SITE_ADDRESS: ":80"
+          PAYMENT_PROVIDER: bank_transfer
+        run: |
+          set -euo pipefail
+          trap "docker compose -f docker-compose.prod.yml down -v --remove-orphans || true" EXIT
+          docker compose -f docker-compose.prod.yml build migrate backend celery_worker celery_beat offsite_backup frontend seaweedfs_config seaweedfs_init
+          docker compose -f docker-compose.prod.yml up -d postgres valkey seaweedfs_config seaweedfs seaweedfs_init migrate backend celery_worker celery_beat offsite_backup frontend caddy
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1/ready | grep -q '"status":"ready"'; then
+              break
+            fi
+            sleep 2
+          done
+          READY_BODY=$(curl -fsS http://127.0.0.1/ready)
+          echo "Prod /ready response: $READY_BODY"
+          echo "$READY_BODY" | grep -q '"database":"connected"'
+          echo "$READY_BODY" | grep -q '"cache":"connected"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/)" = "200"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/docs)" = "404"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/metrics)" = "403"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/mc-private-originals/secret.webp)" = "403"
+          docker compose -f docker-compose.prod.yml exec -T backend curl -fsS http://127.0.0.1:8000/metrics | grep -q "maancamera_up 1"
+          docker compose -f docker-compose.prod.yml run --rm --no-deps offsite_backup python /scripts/offsite_backup.py
+
+  security-secrets-scan:
+    name: Secret & Credential Scan (Gitleaks)
     runs-on: ubuntu-latest
-    needs: [backend-lint-and-test, frontend-build, playwright-e2e, prod-ops-and-backup-check]
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Run Gitleaks Working-Tree Secret Scan
+        run: |
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.21.2 \
+            detect --source /repo --no-git --config /repo/.gitleaks.toml --redact --verbose --no-banner
+
+  docker-build-and-publish:
+    name: Build Docker Images & Supply-Chain Scans
+    runs-on: ubuntu-latest
+    needs: [backend-lint-and-test, frontend-build, playwright-e2e, prod-ops-and-backup-check, security-secrets-scan]
     permissions:
       contents: read
       packages: write
@@ -395,6 +458,23 @@ jobs:
             --build-arg NEXT_PUBLIC_S3_URL=https://media.example.com \
             -t ghcr.io/${{ github.repository_owner }}/maancamera-frontend:${{ github.sha }} \
             frontend
+
+      - name: Trivy Container Vulnerability Scan & CycloneDX SBOM Generation
+        run: |
+          mkdir -p sbom-out
+          for target in backend frontend; do
+            IMG="ghcr.io/${{ github.repository_owner }}/maancamera-${target}:${{ github.sha }}"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              aquasec/trivy:0.58.2 image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMG"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/sbom-out:/out" \
+              aquasec/trivy:0.58.2 image --format cyclonedx --output "/out/${target}-sbom.cdx.json" "$IMG"
+          done
+
+      - name: Upload CycloneDX SBOM Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: container-cyclonedx-sboms
+          path: sbom-out/*.cdx.json
 
       - name: Push Images to GHCR (when enabled on main)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ENABLE_GHCR_PUBLISH == 'true'

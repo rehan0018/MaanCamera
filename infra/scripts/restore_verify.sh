@@ -57,4 +57,9 @@ UNION ALL SELECT 'bookings', count(*) FROM bookings
 UNION ALL SELECT 'payments', count(*) FROM payments
 UNION ALL SELECT 'payment_ledger_entries', count(*) FROM payment_ledger_entries;
 "
+
+if [ -n "${WAL_ARCHIVE_DIR:-}" ] && [ -d "${WAL_ARCHIVE_DIR}" ]; then
+  WAL_COUNT="$(find "${WAL_ARCHIVE_DIR}" -type f | wc -l | tr -d ' ')"
+  echo "[restore-verify] WAL archive segments verified on volume: ${WAL_COUNT}"
+fi
 echo "[restore-verify] Restore verification completed successfully."

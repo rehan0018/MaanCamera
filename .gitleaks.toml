@@ -1,0 +1,21 @@
+title = "MaanCamera Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic test fixtures and documented local-only default placeholders"
+regexes = [
+  '''dev_insecure_maancamera_super_secret_key_change_in_production_32b_min''',
+  '''dev_insecure_csrf_secret_token_1234567890abcdef''',
+  '''maancamera_local_dev_password''',
+  '''maancamera_app_dev_password''',
+  '''maancamera_app_ci_password''',
+  '''maancamera_s3_secret_key_dev''',
+  '''maancamera_monitoring_admin''',
+  '''ci-test-(secret|csrf)-key-must-be-at-least-thirty-two-bytes(-long)?''',
+  '''prod-ci-smoke-(secret|csrf)-key-at-least-32-chars-long(-val)?''',
+  '''rzp_test_secret123''',
+  '''"x" \* 40''',
+  '''"y" \* 40''',
+]
