@@ -52,7 +52,7 @@ def init_buckets() -> None:
     public_bucket = os.environ.get("S3_BUCKET_PUBLIC_PORTFOLIOS", "mc-public-portfolios")
     private_bucket = os.environ.get("S3_BUCKET_PRIVATE_UPLOADS", "mc-private-originals")
 
-    deadline = time.monotonic() + 60.0
+    deadline = time.monotonic() + 180.0
     while time.monotonic() < deadline:
         try:
             with urllib.request.urlopen(endpoint, timeout=2.0):
@@ -75,7 +75,7 @@ def init_buckets() -> None:
     )
 
     for bucket in (public_bucket, private_bucket):
-        for attempt in range(1, 16):
+        for attempt in range(1, 26):
             try:
                 s3.create_bucket(Bucket=bucket)
                 print(f"[seaweedfs_init] Created bucket '{bucket}'")
@@ -85,11 +85,11 @@ def init_buckets() -> None:
                 if code in ("BucketAlreadyOwnedByYou", "BucketAlreadyExists"):
                     print(f"[seaweedfs_init] Bucket '{bucket}' already exists")
                     break
-                if attempt == 15:
+                if attempt == 25:
                     raise
                 time.sleep(2.0)
             except (BotoCoreError, OSError, TimeoutError):
-                if attempt == 15:
+                if attempt == 25:
                     raise
                 time.sleep(2.0)
 
