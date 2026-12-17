@@ -80,7 +80,7 @@ services:
   seaweedfs:
     image: chrislusf/seaweedfs:3.79
     restart: always
-    command: "server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -filer -ip=seaweedfs"
+    command: "server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -filer -ip=seaweedfs -ip.bind=0.0.0.0"
     volumes:
       - seaweedfs_prod_data:/data
       - seaweedfs_config:/etc/seaweedfs:ro

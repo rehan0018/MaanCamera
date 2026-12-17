@@ -52,7 +52,8 @@ def init_buckets() -> None:
     public_bucket = os.environ.get("S3_BUCKET_PUBLIC_PORTFOLIOS", "mc-public-portfolios")
     private_bucket = os.environ.get("S3_BUCKET_PRIVATE_UPLOADS", "mc-private-originals")
 
-    deadline = time.monotonic() + 180.0
+    deadline = time.monotonic() + 120.0
+    last_err: Exception | None = None
     while time.monotonic() < deadline:
         try:
             with urllib.request.urlopen(endpoint, timeout=2.0):
@@ -60,10 +61,11 @@ def init_buckets() -> None:
         except urllib.error.HTTPError:
             # 403/400 from S3 root indicates S3 HTTP listener is ready
             break
-        except (urllib.error.URLError, OSError, TimeoutError):
+        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+            last_err = exc
             time.sleep(1.5)
     else:
-        raise RuntimeError(f"Timed out waiting for SeaweedFS S3 endpoint at {endpoint}")
+        raise RuntimeError(f"Timed out waiting for SeaweedFS S3 endpoint at {endpoint}: {last_err!r}")
 
     s3 = boto3.client(
         "s3",
