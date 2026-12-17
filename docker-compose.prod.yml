@@ -58,8 +58,9 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+    user: "0:0"
     restart: "no"
-    # Runs one-shot init to populate fresh root-owned named volume before dropping out
+    # Base backend image defaults to USER appuser (1000); one-shot init needs UID 0 to write the fresh named volume
     command: ["python", "/scripts/seaweedfs_init.py", "write-config", "/etc/seaweedfs/s3.json"]
     environment:
       - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID is required}

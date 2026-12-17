@@ -394,6 +394,17 @@ jobs:
           PAYMENT_PROVIDER: bank_transfer
         run: |
           set -euo pipefail
+          dump_diag() {
+            rc=$?
+            status_line=$(docker compose -f docker-compose.prod.yml ps -a --format '{{.Service}}={{.State}}' 2>/dev/null | tr '\n' ' ' || true)
+            failed_logs=$(docker compose -f docker-compose.prod.yml logs --no-color --tail=25 2>/dev/null | tail -n 12 | tr '\n' ' ' || true)
+            echo "::error::Prod compose failed (exit=$rc) services=[$status_line] tail=[$failed_logs]"
+            docker compose -f docker-compose.prod.yml ps -a || true
+            docker compose -f docker-compose.prod.yml logs --no-color --tail=80 || true
+            docker compose -f docker-compose.prod.yml down -v --remove-orphans || true
+            exit "$rc"
+          }
+          trap dump_diag ERR
           trap "docker compose -f docker-compose.prod.yml down -v --remove-orphans || true" EXIT
           docker compose -f docker-compose.prod.yml build migrate backend celery_worker celery_beat offsite_backup frontend seaweedfs_config seaweedfs_init
           docker compose -f docker-compose.prod.yml up -d postgres valkey seaweedfs_config seaweedfs seaweedfs_init migrate backend celery_worker celery_beat offsite_backup frontend caddy
