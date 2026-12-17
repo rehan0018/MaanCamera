@@ -9,7 +9,7 @@ from typing import Any
 
 import boto3
 from botocore.client import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 
 def _build_s3_client(
@@ -41,9 +41,7 @@ def _file_sha256(path: Path) -> str:
 def _remote_matches(dest_s3: Any, bucket: str, key: str, size_bytes: int, extra_tag: str | None = None) -> bool:
     try:
         head = dest_s3.head_object(Bucket=bucket, Key=key)
-    except ClientError:
-        return False
-    except Exception:
+    except (ClientError, BotoCoreError, OSError):
         return False
     if int(head.get("ContentLength", -1)) != size_bytes:
         return False

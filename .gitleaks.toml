@@ -15,7 +15,8 @@ regexes = [
   '''maancamera_monitoring_admin''',
   '''ci-test-(secret|csrf)-key-must-be-at-least-thirty-two-bytes(-long)?''',
   '''prod-ci-smoke-(secret|csrf)-key-at-least-32-chars-long(-val)?''',
-  '''rzp_test_secret123''',
+  '''ci_s3_strong_secret_key_2026''',
+  '''rzp_test_(key|secret)123''',
   '''"x" \* 40''',
   '''"y" \* 40''',
 ]

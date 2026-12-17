@@ -10,7 +10,7 @@ from pathlib import Path
 
 import boto3
 from botocore.client import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 
 def write_s3_config(dest_path: str) -> None:
@@ -60,7 +60,7 @@ def init_buckets() -> None:
         except urllib.error.HTTPError:
             # 403/400 from S3 root indicates S3 HTTP listener is ready
             break
-        except Exception:
+        except (urllib.error.URLError, OSError, TimeoutError):
             time.sleep(1.5)
     else:
         raise RuntimeError(f"Timed out waiting for SeaweedFS S3 endpoint at {endpoint}")
@@ -75,15 +75,23 @@ def init_buckets() -> None:
     )
 
     for bucket in (public_bucket, private_bucket):
-        try:
-            s3.create_bucket(Bucket=bucket)
-            print(f"[seaweedfs_init] Created bucket '{bucket}'")
-        except ClientError as exc:
-            code = exc.response.get("Error", {}).get("Code", "")
-            if code in ("BucketAlreadyOwnedByYou", "BucketAlreadyExists"):
-                print(f"[seaweedfs_init] Bucket '{bucket}' already exists")
-            else:
-                raise
+        for attempt in range(1, 16):
+            try:
+                s3.create_bucket(Bucket=bucket)
+                print(f"[seaweedfs_init] Created bucket '{bucket}'")
+                break
+            except ClientError as exc:
+                code = exc.response.get("Error", {}).get("Code", "")
+                if code in ("BucketAlreadyOwnedByYou", "BucketAlreadyExists"):
+                    print(f"[seaweedfs_init] Bucket '{bucket}' already exists")
+                    break
+                if attempt == 15:
+                    raise
+                time.sleep(2.0)
+            except (BotoCoreError, OSError, TimeoutError):
+                if attempt == 15:
+                    raise
+                time.sleep(2.0)
 
     public_policy = {
         "Version": "2012-10-17",
@@ -100,7 +108,7 @@ def init_buckets() -> None:
     try:
         s3.put_bucket_policy(Bucket=public_bucket, Policy=json.dumps(public_policy))
         print(f"[seaweedfs_init] Applied processed-only public read policy on '{public_bucket}'")
-    except Exception as exc:
+    except (ClientError, BotoCoreError) as exc:
         print(f"[seaweedfs_init] Note: put_bucket_policy skipped ({exc}); using -s3.config ACLs")
 
 

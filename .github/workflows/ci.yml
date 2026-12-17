@@ -397,12 +397,20 @@ jobs:
           trap "docker compose -f docker-compose.prod.yml down -v --remove-orphans || true" EXIT
           docker compose -f docker-compose.prod.yml build migrate backend celery_worker celery_beat offsite_backup frontend seaweedfs_config seaweedfs_init
           docker compose -f docker-compose.prod.yml up -d postgres valkey seaweedfs_config seaweedfs seaweedfs_init migrate backend celery_worker celery_beat offsite_backup frontend caddy
+          ready_ok=0
           for i in $(seq 1 45); do
             if curl -fsS http://127.0.0.1/ready | grep -q '"status":"ready"'; then
+              ready_ok=1
               break
             fi
             sleep 2
           done
+          if [ "$ready_ok" -ne 1 ]; then
+            echo "::error::Production stack did not become ready via Caddy edge within 90s"
+            docker compose -f docker-compose.prod.yml ps -a
+            docker compose -f docker-compose.prod.yml logs --no-color --tail=80
+            exit 1
+          fi
           READY_BODY=$(curl -fsS http://127.0.0.1/ready)
           echo "Prod /ready response: $READY_BODY"
           echo "$READY_BODY" | grep -q '"database":"connected"'
