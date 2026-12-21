@@ -44,6 +44,20 @@ SAMPLE_BODIES: dict[str, dict] = {
         "name": "Service",
         "starting_price_minor": 10000,
     },
+    "/api/v1/professionals/me/services/{service_id}": {"name": "Updated Service"},
+    "/api/v1/professionals/me/services/{service_id}/packages": {
+        "package_name": "Full Day Package",
+        "price_minor": 500000,
+    },
+    "/api/v1/professionals/me/skills": {
+        "category_id": str(uuid.uuid4()),
+        "skill_name": "Candid Wedding",
+    },
+    "/api/v1/professionals/me/equipment": {
+        "equipment_type": "camera",
+        "brand": "Sony",
+        "model": "Alpha 1",
+    },
     "/api/v1/professionals/me/verifications": {
         "document_type": "government_id",
         "document_storage_key": "private/none/doc.jpg",
@@ -136,6 +150,10 @@ def _materialize_url(path: str) -> str:
         .replace("{asset_id}", dummy_id)
         .replace("{payment_id}", dummy_id)
         .replace("{booking_id}", dummy_id)
+        .replace("{service_id}", dummy_id)
+        .replace("{package_id}", dummy_id)
+        .replace("{skill_id}", dummy_id)
+        .replace("{equipment_id}", dummy_id)
         .replace("{provider}", "razorpay")
     )
     if url.startswith("/api/v1"):
@@ -184,6 +202,19 @@ async def test_customer_role_cannot_invoke_professional_routes(client: AsyncClie
 
     role_guarded_calls = [
         ("POST", "/professionals/me/services", SAMPLE_BODIES["/api/v1/professionals/me/services"]),
+        (
+            "PATCH",
+            f"/professionals/me/services/{seed_users['service'].id}",
+            SAMPLE_BODIES["/api/v1/professionals/me/services/{service_id}"],
+        ),
+        ("DELETE", f"/professionals/me/services/{seed_users['service'].id}", None),
+        (
+            "POST",
+            f"/professionals/me/services/{seed_users['service'].id}/packages",
+            SAMPLE_BODIES["/api/v1/professionals/me/services/{service_id}/packages"],
+        ),
+        ("POST", "/professionals/me/skills", SAMPLE_BODIES["/api/v1/professionals/me/skills"]),
+        ("POST", "/professionals/me/equipment", SAMPLE_BODIES["/api/v1/professionals/me/equipment"]),
         ("PATCH", "/professionals/me", SAMPLE_BODIES["/api/v1/professionals/me"]),
         ("PATCH", f"/professionals/{seed_users['professional_profile'].id}", SAMPLE_BODIES["/api/v1/professionals/{id}"]),
         ("DELETE", f"/professionals/{seed_users['professional_profile'].id}", None),

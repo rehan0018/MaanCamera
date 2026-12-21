@@ -33,7 +33,37 @@ class EquipmentResponse(BaseModel):
     equipment_type: str
     brand: str
     model: str
+    description: str | None = None
     is_primary: bool
+
+
+class SkillCreateRequest(BaseModel):
+    category_id: uuid.UUID
+    skill_name: str = Field(..., min_length=2, max_length=100)
+    proficiency_level: str = Field("advanced", pattern="^(beginner|intermediate|advanced|master)$")
+    years_experience: int = Field(1, ge=0, le=70)
+    is_primary: bool = False
+
+
+class EquipmentCreateRequest(BaseModel):
+    equipment_type: str = Field(
+        ..., pattern="^(camera|lens|drone|lighting|audio|stabilizer|workstation|other)$"
+    )
+    brand: str = Field(..., min_length=1, max_length=100)
+    model: str = Field(..., min_length=1, max_length=150)
+    description: str | None = Field(None, max_length=500)
+    is_primary: bool = False
+
+
+class ServicePackageCreateRequest(BaseModel):
+    package_name: str = Field(..., min_length=2, max_length=150)
+    description: str | None = Field(None, max_length=1500)
+    price_minor: int = Field(..., ge=0)
+    currency_code: str = Field("INR", min_length=3, max_length=3)
+    estimated_duration: str | None = Field(None, max_length=100)
+    deliverables: list[str] = Field(default_factory=list, max_length=30)
+    terms: str | None = Field(None, max_length=1500)
+    is_popular: bool = False
 
 
 class ServicePackageResponse(BaseModel):
@@ -69,6 +99,16 @@ class ServiceCreateRequest(BaseModel):
     pricing_type: str = Field("starting_from", pattern="^(fixed|starting_from|hourly|daily|custom_quote)$")
     starting_price_minor: int = Field(0, ge=0)
     currency_code: str = Field("INR", max_length=3)
+
+
+class ServiceUpdateRequest(BaseModel):
+    category_id: uuid.UUID | None = None
+    name: str | None = Field(None, min_length=2, max_length=200)
+    description: str | None = None
+    pricing_type: str | None = Field(None, pattern="^(fixed|starting_from|hourly|daily|custom_quote)$")
+    starting_price_minor: int | None = Field(None, ge=0)
+    currency_code: str | None = Field(None, min_length=3, max_length=3)
+    is_active: bool | None = None
 
 
 class ProfessionalProfileResponse(BaseModel):

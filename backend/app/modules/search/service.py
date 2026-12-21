@@ -1,6 +1,7 @@
 """Search and comparison service using PostgreSQL structured filtering & ranking."""
 
 import uuid
+from collections import defaultdict
 from typing import Any
 
 from sqlalchemy import case, desc, func, literal_column, or_, select, text
@@ -180,17 +181,26 @@ class SearchService:
 
     @staticmethod
     async def compare_professionals(db: AsyncSession, professional_ids: list[uuid.UUID]) -> ComparisonMatrix:
-        stmt = select(ProfessionalProfile).where(ProfessionalProfile.id.in_(professional_ids))
+        ordered_ids = list(dict.fromkeys(professional_ids))
+        stmt = select(ProfessionalProfile).where(
+            ProfessionalProfile.id.in_(ordered_ids),
+            ProfessionalProfile.profile_visibility == "public",
+        )
         res = await db.execute(stmt)
-        profiles = res.scalars().all()
+        profiles_by_id = {p.id: p for p in res.scalars().all()}
+        profiles = [profiles_by_id[pid] for pid in ordered_ids if pid in profiles_by_id]
+
+        services_by_pro: dict[uuid.UUID, list[str]] = defaultdict(list)
+        if profiles:
+            serv_q = select(Service).where(
+                Service.professional_id.in_([p.id for p in profiles]),
+                Service.is_active.is_(True),
+            )
+            for svc in (await db.execute(serv_q)).scalars().all():
+                services_by_pro[svc.professional_id].append(svc.name)
 
         prof_list = []
         for p in profiles:
-            # Fetch services
-            serv_q = select(Service).where(Service.professional_id == p.id, Service.is_active.is_(True))
-            serv_res = await db.execute(serv_q)
-            services = serv_res.scalars().all()
-
             prof_list.append({
                 "id": str(p.id),
                 "display_name": p.display_name,
@@ -203,7 +213,7 @@ class SearchService:
                 "total_reviews": p.total_reviews,
                 "verification_status": p.verification_status,
                 "travel_available": p.travel_available,
-                "services": [s.name for s in services],
+                "services": services_by_pro.get(p.id, []),
             })
 
         feature_matrix: dict[str, list[Any]] = {

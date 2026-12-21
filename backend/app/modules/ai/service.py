@@ -7,8 +7,10 @@ from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
+from app.core.exceptions import ForbiddenException, NotFoundException
 from app.integrations.ai_runtime.ollama_client import OllamaAIProvider
 from app.modules.ai.models import RecommendationItem, RecommendationSession
 from app.modules.ai.schemas import (
@@ -17,6 +19,7 @@ from app.modules.ai.schemas import (
     RecommendationResponse,
     ReviewSummaryResponse,
 )
+from app.modules.identity.models import User
 from app.modules.portfolios.models import Portfolio, Project
 from app.modules.professionals.models import Category, ProfessionalProfile, Service
 from app.modules.reviews.models import Review
@@ -337,22 +340,71 @@ class AIService:
         )
 
     @classmethod
-    async def analyze_portfolio_asset(cls, db: AsyncSession, project_id: uuid.UUID) -> PortfolioAnalysisResponse:
-        stmt = select(Project).where(Project.id == project_id)
-        res = await db.execute(stmt)
-        project = res.scalar_one_or_none()
+    async def analyze_portfolio_asset(
+        cls,
+        db: AsyncSession,
+        project_id: uuid.UUID,
+        current_user: User | None = None,
+    ) -> PortfolioAnalysisResponse:
+        stmt = (
+            select(Project)
+            .options(selectinload(Project.portfolio), selectinload(Project.media_assets))
+            .where(Project.id == project_id)
+        )
+        project = (await db.execute(stmt)).scalar_one_or_none()
+        if not project:
+            raise NotFoundException("Project", project_id)
 
-        categories = [project.style] if (project and project.style) else ["Commercial", "Creative Portfolio"]
-        tags = project.tags if (project and project.tags) else ["natural-tones", "high-resolution", "cinematic"]
-        title_context = project.title if project else "Portfolio Asset"
-        desc_context = project.description if (project and project.description) else "Curated professional project asset."
+        is_owner_or_admin = False
+        if current_user:
+            if current_user.role == "admin":
+                is_owner_or_admin = True
+            elif project.portfolio:
+                prof = await db.get(ProfessionalProfile, project.portfolio.professional_id)
+                is_owner_or_admin = bool(prof and prof.owner_user_id == current_user.id)
+
+        is_restricted = (
+            project.publication_status != "published"
+            or (project.portfolio is not None and project.portfolio.visibility == "private")
+        )
+        if is_restricted and not is_owner_or_admin:
+            raise ForbiddenException("You do not have permission to analyze this project.")
+
+        category = await db.get(Category, project.category_id)
+        categories: list[str] = []
+        for candidate_cat in (category.name if category else None, project.style):
+            if candidate_cat and candidate_cat.strip() and candidate_cat.strip() not in categories:
+                categories.append(candidate_cat.strip())
+
+        tags: list[str] = []
+        for raw_tag in project.tags or []:
+            cleaned = str(raw_tag).strip()
+            if cleaned and cleaned not in tags:
+                tags.append(cleaned)
+        if project.style and project.style.strip() and project.style.strip() not in tags:
+            tags.append(project.style.strip())
+        for asset in project.media_assets:
+            if asset.visibility != "public" and not is_owner_or_admin:
+                continue
+            if asset.media_type and asset.media_type not in tags:
+                tags.append(asset.media_type)
+            if asset.width and asset.height:
+                dims = f"{asset.width}x{asset.height}"
+                if dims not in tags:
+                    tags.append(dims)
+
+        caption_parts = [project.title]
+        if project.location:
+            caption_parts.append(project.location)
+        caption_header = " · ".join(caption_parts)
+        caption = f"{caption_header}: {project.description[:120]}" if project.description else caption_header
 
         return PortfolioAnalysisResponse(
             detected_categories=categories,
             suggested_tags=tags,
-            lighting_style="Balanced ambient lighting with natural falloff",
-            composition="Rule of Thirds visual balance with subject focus",
-            suggested_caption=f"{title_context}: {desc_context[:120]}",
+            lighting_style="Not analyzed (metadata-only; pixel-level vision inference not run)",
+            composition="Not analyzed (metadata-only; pixel-level vision inference not run)",
+            suggested_caption=caption,
         )
 
     @classmethod

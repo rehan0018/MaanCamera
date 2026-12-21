@@ -13,11 +13,18 @@ from app.modules.identity.models import User
 from app.modules.identity.router import get_current_user, get_optional_current_user
 from app.modules.professionals.schemas import (
     CategoryResponse,
+    EquipmentCreateRequest,
+    EquipmentResponse,
     ProfessionalProfileResponse,
     ProfileCreateRequest,
     ProfileUpdateRequest,
     ServiceCreateRequest,
+    ServicePackageCreateRequest,
+    ServicePackageResponse,
     ServiceResponse,
+    ServiceUpdateRequest,
+    SkillCreateRequest,
+    SkillResponse,
     VerificationRequestResponse,
     VerificationSubmitRequest,
 )
@@ -73,6 +80,98 @@ async def create_my_service(
         data=ServiceResponse.model_validate(service).model_dump(mode="json"),
         status_code=status.HTTP_201_CREATED,
     )
+
+
+@router.patch("/professionals/me/services/{service_id}")
+async def update_my_service(
+    service_id: uuid.UUID,
+    req: ServiceUpdateRequest,
+    current_user: User = Depends(require_professional),
+    db: AsyncSession = Depends(get_db),
+):
+    service = await ProfessionalService.update_service(db, current_user, service_id, req)
+    return success_response(data=ServiceResponse.model_validate(service).model_dump(mode="json"))
+
+
+@router.delete("/professionals/me/services/{service_id}")
+async def delete_my_service(
+    service_id: uuid.UUID,
+    current_user: User = Depends(require_professional),
+    db: AsyncSession = Depends(get_db),
+):
+    await ProfessionalService.delete_service(db, current_user, service_id)
+    return success_response(data={"deleted": True, "service_id": str(service_id)})
+
+
+@router.post("/professionals/me/services/{service_id}/packages", status_code=status.HTTP_201_CREATED)
+async def create_my_service_package(
+    service_id: uuid.UUID,
+    req: ServicePackageCreateRequest,
+    current_user: User = Depends(require_professional),
+    db: AsyncSession = Depends(get_db),
+):
+    pkg = await ProfessionalService.create_service_package(db, current_user, service_id, req)
+    return success_response(
+        data=ServicePackageResponse.model_validate(pkg).model_dump(mode="json"),
+        status_code=status.HTTP_201_CREATED,
+    )
+
+
+@router.delete("/professionals/me/services/{service_id}/packages/{package_id}")
+async def delete_my_service_package(
+    service_id: uuid.UUID,
+    package_id: uuid.UUID,
+    current_user: User = Depends(require_professional),
+    db: AsyncSession = Depends(get_db),
+):
+    await ProfessionalService.delete_service_package(db, current_user, service_id, package_id)
+    return success_response(data={"deleted": True, "package_id": str(package_id)})
+
+
+@router.post("/professionals/me/skills", status_code=status.HTTP_201_CREATED)
+async def add_my_skill(
+    req: SkillCreateRequest,
+    current_user: User = Depends(require_professional),
+    db: AsyncSession = Depends(get_db),
+):
+    skill = await ProfessionalService.add_skill(db, current_user, req)
+    return success_response(
+        data=SkillResponse.model_validate(skill).model_dump(mode="json"),
+        status_code=status.HTTP_201_CREATED,
+    )
+
+
+@router.delete("/professionals/me/skills/{skill_id}")
+async def delete_my_skill(
+    skill_id: uuid.UUID,
+    current_user: User = Depends(require_professional),
+    db: AsyncSession = Depends(get_db),
+):
+    await ProfessionalService.delete_skill(db, current_user, skill_id)
+    return success_response(data={"deleted": True, "skill_id": str(skill_id)})
+
+
+@router.post("/professionals/me/equipment", status_code=status.HTTP_201_CREATED)
+async def add_my_equipment(
+    req: EquipmentCreateRequest,
+    current_user: User = Depends(require_professional),
+    db: AsyncSession = Depends(get_db),
+):
+    item = await ProfessionalService.add_equipment(db, current_user, req)
+    return success_response(
+        data=EquipmentResponse.model_validate(item).model_dump(mode="json"),
+        status_code=status.HTTP_201_CREATED,
+    )
+
+
+@router.delete("/professionals/me/equipment/{equipment_id}")
+async def delete_my_equipment(
+    equipment_id: uuid.UUID,
+    current_user: User = Depends(require_professional),
+    db: AsyncSession = Depends(get_db),
+):
+    await ProfessionalService.delete_equipment(db, current_user, equipment_id)
+    return success_response(data={"deleted": True, "equipment_id": str(equipment_id)})
 
 
 @router.get("/professionals/me/verifications")

@@ -526,6 +526,228 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/professionals/me/services/{service_id}:
+    patch:
+      tags:
+      - Professionals & Marketplace
+      summary: Update My Service
+      operationId: update_my_service_api_v1_professionals_me_services__service_id__patch
+      parameters:
+      - name: service_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Service Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceUpdateRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - Professionals & Marketplace
+      summary: Delete My Service
+      operationId: delete_my_service_api_v1_professionals_me_services__service_id__delete
+      parameters:
+      - name: service_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Service Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/professionals/me/services/{service_id}/packages:
+    post:
+      tags:
+      - Professionals & Marketplace
+      summary: Create My Service Package
+      operationId: create_my_service_package_api_v1_professionals_me_services__service_id__packages_post
+      parameters:
+      - name: service_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Service Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServicePackageCreateRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/professionals/me/services/{service_id}/packages/{package_id}:
+    delete:
+      tags:
+      - Professionals & Marketplace
+      summary: Delete My Service Package
+      operationId: delete_my_service_package_api_v1_professionals_me_services__service_id__packages__package_id__delete
+      parameters:
+      - name: service_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Service Id
+      - name: package_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Package Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/professionals/me/skills:
+    post:
+      tags:
+      - Professionals & Marketplace
+      summary: Add My Skill
+      operationId: add_my_skill_api_v1_professionals_me_skills_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SkillCreateRequest'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/professionals/me/skills/{skill_id}:
+    delete:
+      tags:
+      - Professionals & Marketplace
+      summary: Delete My Skill
+      operationId: delete_my_skill_api_v1_professionals_me_skills__skill_id__delete
+      parameters:
+      - name: skill_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Skill Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/professionals/me/equipment:
+    post:
+      tags:
+      - Professionals & Marketplace
+      summary: Add My Equipment
+      operationId: add_my_equipment_api_v1_professionals_me_equipment_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EquipmentCreateRequest'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/professionals/me/equipment/{equipment_id}:
+    delete:
+      tags:
+      - Professionals & Marketplace
+      summary: Delete My Equipment
+      operationId: delete_my_equipment_api_v1_professionals_me_equipment__equipment_id__delete
+      parameters:
+      - name: equipment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Equipment Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/professionals/me/verifications:
     get:
       tags:
@@ -984,6 +1206,39 @@ paths:
           description: Exclude professionals already booked on this date
           title: Shoot Date
         description: Exclude professionals already booked on this date
+      - name: budget_min_paise
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            minimum: 0
+          - type: 'null'
+          description: Minimum starting price in paise
+          title: Budget Min Paise
+        description: Minimum starting price in paise
+      - name: budget_max_paise
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            minimum: 0
+          - type: 'null'
+          description: Maximum starting price in paise
+          title: Budget Max Paise
+        description: Maximum starting price in paise
+      - name: style
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+          description: Photography or videography style keyword
+          title: Style
+        description: Photography or videography style keyword
       - name: verified_only
         in: query
         required: false
@@ -2298,6 +2553,38 @@ components:
       - city
       - professional_ids
       title: EnquiryCreateRequest
+    EquipmentCreateRequest:
+      properties:
+        equipment_type:
+          type: string
+          pattern: ^(camera|lens|drone|lighting|audio|stabilizer|workstation|other)$
+          title: Equipment Type
+        brand:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Brand
+        model:
+          type: string
+          maxLength: 150
+          minLength: 1
+          title: Model
+        description:
+          anyOf:
+          - type: string
+            maxLength: 500
+          - type: 'null'
+          title: Description
+        is_primary:
+          type: boolean
+          title: Is Primary
+          default: false
+      type: object
+      required:
+      - equipment_type
+      - brand
+      - model
+      title: EquipmentCreateRequest
     HTTPValidationError:
       properties:
         detail:
@@ -2835,6 +3122,133 @@ components:
       - category_id
       - name
       title: ServiceCreateRequest
+    ServicePackageCreateRequest:
+      properties:
+        package_name:
+          type: string
+          maxLength: 150
+          minLength: 2
+          title: Package Name
+        description:
+          anyOf:
+          - type: string
+            maxLength: 1500
+          - type: 'null'
+          title: Description
+        price_minor:
+          type: integer
+          minimum: 0.0
+          title: Price Minor
+        currency_code:
+          type: string
+          maxLength: 3
+          minLength: 3
+          title: Currency Code
+          default: INR
+        estimated_duration:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+          title: Estimated Duration
+        deliverables:
+          items:
+            type: string
+          type: array
+          maxItems: 30
+          title: Deliverables
+        terms:
+          anyOf:
+          - type: string
+            maxLength: 1500
+          - type: 'null'
+          title: Terms
+        is_popular:
+          type: boolean
+          title: Is Popular
+          default: false
+      type: object
+      required:
+      - package_name
+      - price_minor
+      title: ServicePackageCreateRequest
+    ServiceUpdateRequest:
+      properties:
+        category_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Category Id
+        name:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 2
+          - type: 'null'
+          title: Name
+        description:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Description
+        pricing_type:
+          anyOf:
+          - type: string
+            pattern: ^(fixed|starting_from|hourly|daily|custom_quote)$
+          - type: 'null'
+          title: Pricing Type
+        starting_price_minor:
+          anyOf:
+          - type: integer
+            minimum: 0.0
+          - type: 'null'
+          title: Starting Price Minor
+        currency_code:
+          anyOf:
+          - type: string
+            maxLength: 3
+            minLength: 3
+          - type: 'null'
+          title: Currency Code
+        is_active:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Is Active
+      type: object
+      title: ServiceUpdateRequest
+    SkillCreateRequest:
+      properties:
+        category_id:
+          type: string
+          format: uuid
+          title: Category Id
+        skill_name:
+          type: string
+          maxLength: 100
+          minLength: 2
+          title: Skill Name
+        proficiency_level:
+          type: string
+          pattern: ^(beginner|intermediate|advanced|master)$
+          title: Proficiency Level
+          default: advanced
+        years_experience:
+          type: integer
+          maximum: 70.0
+          minimum: 0.0
+          title: Years Experience
+          default: 1
+        is_primary:
+          type: boolean
+          title: Is Primary
+          default: false
+      type: object
+      required:
+      - category_id
+      - skill_name
+      title: SkillCreateRequest
     TotpCodeRequest:
       properties:
         code:

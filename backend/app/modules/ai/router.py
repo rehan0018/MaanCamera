@@ -53,7 +53,7 @@ async def analyze_portfolio(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    analysis = await AIService.analyze_portfolio_asset(db, req.project_id)
+    analysis = await AIService.analyze_portfolio_asset(db, req.project_id, current_user=current_user)
     return success_response(data=analysis.model_dump(mode="json"))
 
 

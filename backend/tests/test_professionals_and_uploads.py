@@ -99,7 +99,64 @@ async def test_professional_lifecycle_and_endpoints(client: AsyncClient, seed_us
         headers=csrf_headers(client),
     )
     assert svc_res.status_code == 201
+    service_id = svc_res.json()["data"]["id"]
     assert svc_res.json()["data"]["starting_price_minor"] == 3000000
+
+    # Update service, add & delete package/skill/equipment
+    upd_svc = await client.patch(
+        f"/professionals/me/services/{service_id}",
+        json={"name": "Luxury Editorial Package", "starting_price_minor": 3500000},
+        headers=csrf_headers(client),
+    )
+    assert upd_svc.status_code == 200
+    assert upd_svc.json()["data"]["starting_price_minor"] == 3500000
+
+    pkg_res = await client.post(
+        f"/professionals/me/services/{service_id}/packages",
+        json={
+            "package_name": "Full Day Coverage",
+            "price_minor": 5000000,
+            "deliverables": ["250 Edited Photos", "Print-Ready Album"],
+            "is_popular": True,
+        },
+        headers=csrf_headers(client),
+    )
+    assert pkg_res.status_code == 201
+    package_id = pkg_res.json()["data"]["id"]
+
+    skill_res = await client.post(
+        "/professionals/me/skills",
+        json={
+            "category_id": str(category.id),
+            "skill_name": "Editorial Lighting",
+            "proficiency_level": "master",
+            "years_experience": 6,
+            "is_primary": True,
+        },
+        headers=csrf_headers(client),
+    )
+    assert skill_res.status_code == 201
+    skill_id = skill_res.json()["data"]["id"]
+    dup_skill = await client.post(
+        "/professionals/me/skills",
+        json={"category_id": str(category.id), "skill_name": "editorial lighting"},
+        headers=csrf_headers(client),
+    )
+    assert dup_skill.status_code == 409
+
+    equip_res = await client.post(
+        "/professionals/me/equipment",
+        json={"equipment_type": "camera", "brand": "Sony", "model": "A7R V", "is_primary": True},
+        headers=csrf_headers(client),
+    )
+    assert equip_res.status_code == 201
+    equip_id = equip_res.json()["data"]["id"]
+
+    # Profile read includes nested packages, skills, and equipment
+    populated = (await client.get("/professionals/me")).json()["data"]
+    assert len(populated["services"][0]["packages"]) == 1
+    assert populated["skills"][0]["skill_name"] == "Editorial Lighting"
+    assert populated["equipment_list"][0]["model"] == "A7R V"
 
     # Search using style filter matching biography column
     search_res = await client.get("/search/professionals?city=Mumbai&style=documentary")
@@ -109,6 +166,27 @@ async def test_professional_lifecycle_and_endpoints(client: AsyncClient, seed_us
     # Hit /enquiries/me and /bookings/me as professional
     assert (await client.get("/enquiries/me")).status_code == 200
     assert (await client.get("/bookings/me")).status_code == 200
+
+    # Delete package, skill, equipment, and last active service (auto-reverts onboarding & visibility)
+    assert (
+        await client.delete(
+            f"/professionals/me/services/{service_id}/packages/{package_id}",
+            headers=csrf_headers(client),
+        )
+    ).status_code == 200
+    assert (
+        await client.delete(f"/professionals/me/skills/{skill_id}", headers=csrf_headers(client))
+    ).status_code == 200
+    assert (
+        await client.delete(f"/professionals/me/equipment/{equip_id}", headers=csrf_headers(client))
+    ).status_code == 200
+    assert (
+        await client.delete(f"/professionals/me/services/{service_id}", headers=csrf_headers(client))
+    ).status_code == 200
+
+    reverted = (await client.get("/professionals/me")).json()["data"]
+    assert reverted["onboarding_completed"] is False
+    assert reverted["profile_visibility"] == "private"
 
     # Delete professional profile
     del_res = await client.delete(f"/professionals/{prof_id}", headers=csrf_headers(client))

@@ -654,6 +654,9 @@ export const api = {
     category_slug?: string;
     city?: string;
     shoot_date?: string;
+    budget_min_paise?: number;
+    budget_max_paise?: number;
+    style?: string;
     verified_only?: boolean;
     page?: number;
     limit?: number;
@@ -663,6 +666,9 @@ export const api = {
     if (params.category_slug) query.set("category_slug", params.category_slug);
     if (params.city) query.set("city", params.city);
     if (params.shoot_date) query.set("shoot_date", params.shoot_date);
+    if (params.budget_min_paise !== undefined) query.set("budget_min_paise", params.budget_min_paise.toString());
+    if (params.budget_max_paise !== undefined) query.set("budget_max_paise", params.budget_max_paise.toString());
+    if (params.style) query.set("style", params.style);
     if (params.verified_only) query.set("verified_only", "true");
     if (params.page) query.set("page", params.page.toString());
     if (params.limit) query.set("limit", params.limit.toString());

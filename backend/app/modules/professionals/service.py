@@ -3,7 +3,7 @@
 import re
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -16,13 +16,54 @@ from app.core.exceptions import (
 from app.modules.identity.models import User
 from app.modules.platform.models import VerificationRequest
 from app.modules.portfolios.models import Portfolio
-from app.modules.professionals.models import Category, ProfessionalProfile, Service
+from app.modules.professionals.models import (
+    Category,
+    Equipment,
+    ProfessionalProfile,
+    ProfessionalSkill,
+    Service,
+    ServicePackage,
+)
 from app.modules.professionals.schemas import (
+    EquipmentCreateRequest,
     ProfileCreateRequest,
     ProfileUpdateRequest,
     ServiceCreateRequest,
+    ServicePackageCreateRequest,
+    ServiceUpdateRequest,
+    SkillCreateRequest,
     VerificationSubmitRequest,
 )
+
+
+async def _require_owned_profile(
+    db: AsyncSession, current_user: User, message: str
+) -> ProfessionalProfile:
+    profile = await ProfessionalService.get_by_user_id(db, current_user.id)
+    if not profile:
+        raise ForbiddenException(message)
+    return profile
+
+
+async def _sync_profile_onboarding(db: AsyncSession, profile: ProfessionalProfile) -> None:
+    active_count = int(
+        (
+            await db.execute(
+                select(func.count(Service.id)).where(
+                    Service.professional_id == profile.id,
+                    Service.is_active.is_(True),
+                )
+            )
+        ).scalar_one()
+    )
+    if active_count > 0:
+        profile.onboarding_completed = True
+        if profile.profile_visibility == "private":
+            profile.profile_visibility = "public"
+    else:
+        profile.onboarding_completed = False
+        if profile.profile_visibility == "public":
+            profile.profile_visibility = "private"
 
 
 class ProfessionalService:
@@ -167,9 +208,9 @@ class ProfessionalService:
         current_user: User,
         req: ServiceCreateRequest,
     ) -> Service:
-        profile = await ProfessionalService.get_by_user_id(db, current_user.id)
-        if not profile:
-            raise ForbiddenException("You must create a professional profile before adding services.")
+        profile = await _require_owned_profile(
+            db, current_user, "You must create a professional profile before adding services."
+        )
 
         cat = await db.get(Category, req.category_id)
         if not cat:
@@ -186,14 +227,199 @@ class ProfessionalService:
             is_active=True,
         )
         db.add(service)
-        if not profile.onboarding_completed:
-            profile.onboarding_completed = True
-            if profile.profile_visibility == "private":
-                profile.profile_visibility = "public"
+        await db.flush()
+        await _sync_profile_onboarding(db, profile)
         await db.flush()
         stmt = select(Service).options(selectinload(Service.packages)).where(Service.id == service.id)
-        res = await db.execute(stmt)
-        return res.scalar_one()
+        return (await db.execute(stmt)).scalar_one()
+
+    @staticmethod
+    async def update_service(
+        db: AsyncSession,
+        current_user: User,
+        service_id: uuid.UUID,
+        req: ServiceUpdateRequest,
+    ) -> Service:
+        profile = await _require_owned_profile(
+            db, current_user, "You must have a professional profile to modify services."
+        )
+        stmt = select(Service).options(selectinload(Service.packages)).where(Service.id == service_id)
+        service = (await db.execute(stmt)).scalar_one_or_none()
+        if not service:
+            raise NotFoundException("Service", service_id)
+        if service.professional_id != profile.id:
+            raise ForbiddenException("You do not have permission to update this service.")
+
+        updates = req.model_dump(exclude_unset=True)
+        if "category_id" in updates and not await db.get(Category, updates["category_id"]):
+            raise NotFoundException("Category", updates["category_id"])
+        for field, value in updates.items():
+            setattr(service, field, value)
+
+        await db.flush()
+        await _sync_profile_onboarding(db, profile)
+        await db.flush()
+        return service
+
+    @staticmethod
+    async def delete_service(
+        db: AsyncSession,
+        current_user: User,
+        service_id: uuid.UUID,
+    ) -> None:
+        profile = await _require_owned_profile(
+            db, current_user, "You must have a professional profile to delete services."
+        )
+        service = await db.get(Service, service_id)
+        if not service:
+            raise NotFoundException("Service", service_id)
+        if service.professional_id != profile.id:
+            raise ForbiddenException("You do not have permission to delete this service.")
+        await db.delete(service)
+        await db.flush()
+        await _sync_profile_onboarding(db, profile)
+        await db.flush()
+
+    @staticmethod
+    async def create_service_package(
+        db: AsyncSession,
+        current_user: User,
+        service_id: uuid.UUID,
+        req: ServicePackageCreateRequest,
+    ) -> ServicePackage:
+        profile = await _require_owned_profile(
+            db, current_user, "You must have a professional profile to manage packages."
+        )
+        service = await db.get(Service, service_id)
+        if not service:
+            raise NotFoundException("Service", service_id)
+        if service.professional_id != profile.id:
+            raise ForbiddenException("You do not have permission to add packages to this service.")
+        package = ServicePackage(
+            service_id=service.id,
+            package_name=req.package_name,
+            description=req.description,
+            price_minor=req.price_minor,
+            currency_code=req.currency_code,
+            estimated_duration=req.estimated_duration,
+            deliverables=req.deliverables,
+            terms=req.terms,
+            is_popular=req.is_popular,
+        )
+        db.add(package)
+        await db.flush()
+        return package
+
+    @staticmethod
+    async def delete_service_package(
+        db: AsyncSession,
+        current_user: User,
+        service_id: uuid.UUID,
+        package_id: uuid.UUID,
+    ) -> None:
+        profile = await _require_owned_profile(
+            db, current_user, "You must have a professional profile to manage packages."
+        )
+        service = await db.get(Service, service_id)
+        if not service:
+            raise NotFoundException("Service", service_id)
+        if service.professional_id != profile.id:
+            raise ForbiddenException("You do not have permission to delete packages from this service.")
+        package = await db.get(ServicePackage, package_id)
+        if not package or package.service_id != service.id:
+            raise NotFoundException("ServicePackage", package_id)
+        await db.delete(package)
+        await db.flush()
+
+    @staticmethod
+    async def add_skill(
+        db: AsyncSession,
+        current_user: User,
+        req: SkillCreateRequest,
+    ) -> ProfessionalSkill:
+        profile = await _require_owned_profile(
+            db, current_user, "You must create a professional profile before adding skills."
+        )
+        if not await db.get(Category, req.category_id):
+            raise NotFoundException("Category", req.category_id)
+        clean_name = req.skill_name.strip()
+        dup = (
+            await db.execute(
+                select(ProfessionalSkill).where(
+                    ProfessionalSkill.professional_id == profile.id,
+                    ProfessionalSkill.category_id == req.category_id,
+                    func.lower(ProfessionalSkill.skill_name) == clean_name.lower(),
+                )
+            )
+        ).scalar_one_or_none()
+        if dup:
+            raise ConflictException("This skill already exists under the selected category.")
+        skill = ProfessionalSkill(
+            professional_id=profile.id,
+            category_id=req.category_id,
+            skill_name=clean_name,
+            proficiency_level=req.proficiency_level,
+            years_experience=req.years_experience,
+            is_primary=req.is_primary,
+        )
+        db.add(skill)
+        await db.flush()
+        return skill
+
+    @staticmethod
+    async def delete_skill(
+        db: AsyncSession,
+        current_user: User,
+        skill_id: uuid.UUID,
+    ) -> None:
+        profile = await _require_owned_profile(
+            db, current_user, "You must have a professional profile to delete skills."
+        )
+        skill = await db.get(ProfessionalSkill, skill_id)
+        if not skill:
+            raise NotFoundException("ProfessionalSkill", skill_id)
+        if skill.professional_id != profile.id:
+            raise ForbiddenException("You do not have permission to delete this skill.")
+        await db.delete(skill)
+        await db.flush()
+
+    @staticmethod
+    async def add_equipment(
+        db: AsyncSession,
+        current_user: User,
+        req: EquipmentCreateRequest,
+    ) -> Equipment:
+        profile = await _require_owned_profile(
+            db, current_user, "You must create a professional profile before adding equipment."
+        )
+        item = Equipment(
+            professional_id=profile.id,
+            equipment_type=req.equipment_type,
+            brand=req.brand.strip(),
+            model=req.model.strip(),
+            description=req.description,
+            is_primary=req.is_primary,
+        )
+        db.add(item)
+        await db.flush()
+        return item
+
+    @staticmethod
+    async def delete_equipment(
+        db: AsyncSession,
+        current_user: User,
+        equipment_id: uuid.UUID,
+    ) -> None:
+        profile = await _require_owned_profile(
+            db, current_user, "You must have a professional profile to delete equipment."
+        )
+        item = await db.get(Equipment, equipment_id)
+        if not item:
+            raise NotFoundException("Equipment", equipment_id)
+        if item.professional_id != profile.id:
+            raise ForbiddenException("You do not have permission to delete this equipment item.")
+        await db.delete(item)
+        await db.flush()
 
     @staticmethod
     async def submit_verification(
@@ -201,9 +427,9 @@ class ProfessionalService:
         current_user: User,
         req: VerificationSubmitRequest,
     ) -> VerificationRequest:
-        profile = await ProfessionalService.get_by_user_id(db, current_user.id)
-        if not profile:
-            raise ForbiddenException("Create your professional profile before submitting verification documents.")
+        profile = await _require_owned_profile(
+            db, current_user, "Create your professional profile before submitting verification documents."
+        )
         expected_prefix = f"private/{current_user.id}/"
         if not req.document_storage_key.startswith(expected_prefix):
             raise BusinessRuleViolationException(

@@ -454,6 +454,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/professionals/me/services/{service_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete My Service */
+        delete: operations["delete_my_service_api_v1_professionals_me_services__service_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update My Service */
+        patch: operations["update_my_service_api_v1_professionals_me_services__service_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/professionals/me/services/{service_id}/packages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create My Service Package */
+        post: operations["create_my_service_package_api_v1_professionals_me_services__service_id__packages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/professionals/me/services/{service_id}/packages/{package_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete My Service Package */
+        delete: operations["delete_my_service_package_api_v1_professionals_me_services__service_id__packages__package_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/professionals/me/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add My Skill */
+        post: operations["add_my_skill_api_v1_professionals_me_skills_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/professionals/me/skills/{skill_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete My Skill */
+        delete: operations["delete_my_skill_api_v1_professionals_me_skills__skill_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/professionals/me/equipment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add My Equipment */
+        post: operations["add_my_equipment_api_v1_professionals_me_equipment_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/professionals/me/equipment/{equipment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete My Equipment */
+        delete: operations["delete_my_equipment_api_v1_professionals_me_equipment__equipment_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/professionals/me/verifications": {
         parameters: {
             query?: never;
@@ -1441,6 +1561,22 @@ export interface components {
             /** Professional Ids */
             professional_ids: string[];
         };
+        /** EquipmentCreateRequest */
+        EquipmentCreateRequest: {
+            /** Equipment Type */
+            equipment_type: string;
+            /** Brand */
+            brand: string;
+            /** Model */
+            model: string;
+            /** Description */
+            description?: string | null;
+            /**
+             * Is Primary
+             * @default false
+             */
+            is_primary: boolean;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1717,6 +1853,73 @@ export interface components {
              * @default INR
              */
             currency_code: string;
+        };
+        /** ServicePackageCreateRequest */
+        ServicePackageCreateRequest: {
+            /** Package Name */
+            package_name: string;
+            /** Description */
+            description?: string | null;
+            /** Price Minor */
+            price_minor: number;
+            /**
+             * Currency Code
+             * @default INR
+             */
+            currency_code: string;
+            /** Estimated Duration */
+            estimated_duration?: string | null;
+            /** Deliverables */
+            deliverables?: string[];
+            /** Terms */
+            terms?: string | null;
+            /**
+             * Is Popular
+             * @default false
+             */
+            is_popular: boolean;
+        };
+        /** ServiceUpdateRequest */
+        ServiceUpdateRequest: {
+            /** Category Id */
+            category_id?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Pricing Type */
+            pricing_type?: string | null;
+            /** Starting Price Minor */
+            starting_price_minor?: number | null;
+            /** Currency Code */
+            currency_code?: string | null;
+            /** Is Active */
+            is_active?: boolean | null;
+        };
+        /** SkillCreateRequest */
+        SkillCreateRequest: {
+            /**
+             * Category Id
+             * Format: uuid
+             */
+            category_id: string;
+            /** Skill Name */
+            skill_name: string;
+            /**
+             * Proficiency Level
+             * @default advanced
+             */
+            proficiency_level: string;
+            /**
+             * Years Experience
+             * @default 1
+             */
+            years_experience: number;
+            /**
+             * Is Primary
+             * @default false
+             */
+            is_primary: boolean;
         };
         /** TotpCodeRequest */
         TotpCodeRequest: {
@@ -2599,6 +2802,267 @@ export interface operations {
             };
         };
     };
+    delete_my_service_api_v1_professionals_me_services__service_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                service_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_my_service_api_v1_professionals_me_services__service_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                service_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_my_service_package_api_v1_professionals_me_services__service_id__packages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                service_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicePackageCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_my_service_package_api_v1_professionals_me_services__service_id__packages__package_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                service_id: string;
+                package_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_my_skill_api_v1_professionals_me_skills_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_my_skill_api_v1_professionals_me_skills__skill_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_my_equipment_api_v1_professionals_me_equipment_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EquipmentCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_my_equipment_api_v1_professionals_me_equipment__equipment_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                equipment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_my_verifications_api_v1_professionals_me_verifications_get: {
         parameters: {
             query?: never;
@@ -3133,6 +3597,12 @@ export interface operations {
                 city?: string | null;
                 /** @description Exclude professionals already booked on this date */
                 shoot_date?: string | null;
+                /** @description Minimum starting price in paise */
+                budget_min_paise?: number | null;
+                /** @description Maximum starting price in paise */
+                budget_max_paise?: number | null;
+                /** @description Photography or videography style keyword */
+                style?: string | null;
                 /** @description Filter only verified profiles */
                 verified_only?: boolean;
                 page?: number;
