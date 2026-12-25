@@ -1,15 +1,20 @@
+# MaanCamera Alertmanager Reference Configuration
+# Runtime config is rendered by infra/scripts/alertmanager-start.sh which fails closed
+# unless Slack (ALERT_SLACK_WEBHOOK_URL), Email (ALERT_EMAIL_TO + SMTP_HOST),
+# or an external webhook (ALERT_WEBHOOK_URL) is configured.
 global:
   resolve_timeout: 5m
 
 route:
-  receiver: maancamera-webhook
+  receiver: maancamera-alerts
   group_by: ["alertname", "severity"]
   group_wait: 30s
   group_interval: 5m
   repeat_interval: 4h
 
 receivers:
-  - name: maancamera-webhook
-    webhook_configs:
-      - url: "http://127.0.0.1:9093/-/healthy"
+  - name: maancamera-alerts
+    slack_configs:
+      - api_url: "${ALERT_SLACK_WEBHOOK_URL}"
+        channel: "#maancamera-alerts"
         send_resolved: true

@@ -1,12 +1,13 @@
 """Professional profiles, skills, equipment, and services models."""
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Integer,
@@ -194,3 +195,23 @@ class ServicePackage(Base):
     )
 
     service = relationship("Service", back_populates="packages")
+
+
+class AvailabilityBlock(Base):
+    """Explicit unavailable dates blocked by a professional on their studio calendar."""
+
+    __tablename__ = "availability_blocks"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    professional_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("professional_profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    blocked_date: Mapped[date] = mapped_column(Date, nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("professional_id", "blocked_date", name="uq_availability_blocks_pro_date"),
+    )

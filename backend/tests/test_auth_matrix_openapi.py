@@ -22,6 +22,7 @@ PUBLIC_ROUTES: set[tuple[str, str]] = {
     ("POST", "/api/v1/auth/password-reset/confirm"),
     ("GET", "/api/v1/categories"),
     ("GET", "/api/v1/professionals/{id}"),
+    ("GET", "/api/v1/professionals/{id}/availability"),
     ("GET", "/api/v1/professionals/{id}/portfolios"),
     ("GET", "/api/v1/portfolios/{portfolio_id}/projects"),
     ("GET", "/api/v1/projects/{project_id}"),
@@ -57,6 +58,10 @@ SAMPLE_BODIES: dict[str, dict] = {
         "equipment_type": "camera",
         "brand": "Sony",
         "model": "Alpha 1",
+    },
+    "/api/v1/professionals/me/availability": {
+        "blocked_date": "2027-01-15",
+        "reason": "Personal hold",
     },
     "/api/v1/professionals/me/verifications": {
         "document_type": "government_id",
@@ -104,6 +109,10 @@ SAMPLE_BODIES: dict[str, dict] = {
     "/api/v1/bookings/{id}/status": {"booking_status": "confirmed"},
     "/api/v1/bookings/{id}/cancel": {"cancellation_reason": "Plan changed"},
     "/api/v1/payments/create-order": {"booking_id": str(uuid.uuid4())},
+    "/api/v1/payments/bookings/{booking_id}/release-payout": {
+        "reference_id": "UTR-PAYOUT-001",
+        "notes": "Released after acceptance",
+    },
     "/api/v1/payments/{payment_id}/refund": {"amount_minor": 10000, "reason": "Cancellation refund"},
     "/api/v1/payments/{payment_id}/admin-confirm": {"reference_id": "UTR1234567890"},
     "/api/v1/payments/verify": {
@@ -123,6 +132,12 @@ SAMPLE_BODIES: dict[str, dict] = {
     "/api/v1/admin/reviews/{id}/moderate": {"decision": "approved"},
     "/api/v1/admin/verifications/{id}/decision": {"decision": "verified"},
     "/api/v1/admin/reports/{id}/resolve": {"action": "dismiss"},
+    "/api/v1/admin/users/{id}/status": {"status": "suspended", "reason": "Policy review"},
+    "/api/v1/conversations": {"booking_id": str(uuid.uuid4())},
+    "/api/v1/conversations/{conversation_id}/messages": {
+        "message_type": "text",
+        "content": "Hello from RBAC matrix test",
+    },
     "/api/v1/search/ai": {"query": "Wedding photographer in Pune under 50k"},
     "/api/v1/ai/recommendations": {"query": "Wedding photographer in Pune under 50k"},
     "/api/v1/ai/portfolio/analyze": {"project_id": str(uuid.uuid4())},
@@ -154,6 +169,8 @@ def _materialize_url(path: str) -> str:
         .replace("{package_id}", dummy_id)
         .replace("{skill_id}", dummy_id)
         .replace("{equipment_id}", dummy_id)
+        .replace("{block_id}", dummy_id)
+        .replace("{conversation_id}", dummy_id)
         .replace("{provider}", "razorpay")
     )
     if url.startswith("/api/v1"):
@@ -189,7 +206,7 @@ async def test_openapi_anonymous_access_matrix(client: AsyncClient):
             )
             protected_checked += 1
 
-    assert protected_checked >= 35
+    assert protected_checked >= 45
 
 
 @pytest.mark.asyncio
@@ -215,14 +232,27 @@ async def test_customer_role_cannot_invoke_professional_routes(client: AsyncClie
         ),
         ("POST", "/professionals/me/skills", SAMPLE_BODIES["/api/v1/professionals/me/skills"]),
         ("POST", "/professionals/me/equipment", SAMPLE_BODIES["/api/v1/professionals/me/equipment"]),
+        ("GET", "/professionals/me/availability", None),
+        ("POST", "/professionals/me/availability", SAMPLE_BODIES["/api/v1/professionals/me/availability"]),
+        ("DELETE", f"/professionals/me/availability/{uuid.uuid4()}", None),
         ("PATCH", "/professionals/me", SAMPLE_BODIES["/api/v1/professionals/me"]),
         ("PATCH", f"/professionals/{seed_users['professional_profile'].id}", SAMPLE_BODIES["/api/v1/professionals/{id}"]),
         ("DELETE", f"/professionals/{seed_users['professional_profile'].id}", None),
         ("GET", "/portfolios/me", None),
         ("POST", "/professionals/me/verifications", SAMPLE_BODIES["/api/v1/professionals/me/verifications"]),
+        ("POST", f"/bookings/{uuid.uuid4()}/deliver", None),
+        (
+            "POST",
+            f"/payments/bookings/{uuid.uuid4()}/release-payout",
+            SAMPLE_BODIES["/api/v1/payments/bookings/{booking_id}/release-payout"],
+        ),
         ("GET", "/admin/verifications", None),
         ("GET", "/admin/reports", None),
         ("GET", "/admin/reviews", None),
+        ("GET", "/admin/disputes", None),
+        ("GET", "/admin/bookings", None),
+        ("GET", "/admin/users", None),
+        ("PATCH", f"/admin/users/{uuid.uuid4()}/status", SAMPLE_BODIES["/api/v1/admin/users/{id}/status"]),
         ("POST", f"/payments/{uuid.uuid4()}/refund", SAMPLE_BODIES["/api/v1/payments/{payment_id}/refund"]),
         ("POST", f"/payments/{uuid.uuid4()}/admin-confirm", SAMPLE_BODIES["/api/v1/payments/{payment_id}/admin-confirm"]),
         ("POST", "/quotations", SAMPLE_BODIES["/api/v1/quotations"]),

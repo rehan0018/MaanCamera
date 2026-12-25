@@ -16,6 +16,7 @@ from app.modules.payments.schemas import (
     BankTransferConfirmRequest,
     CreatePaymentOrderRequest,
     PaymentResponse,
+    PayoutReleaseRequest,
     RefundRequest,
     RefundResponse,
     VerifyPaymentRequest,
@@ -78,6 +79,28 @@ async def get_booking_payments(
 ):
     summary = await PaymentService.get_booking_payment_summary(db, booking_id, current_user)
     return success_response(data=summary)
+
+
+@router.get("/payments/bookings/{booking_id}/invoice")
+async def get_booking_invoice(
+    booking_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    invoice = await PaymentService.get_booking_invoice(db, booking_id, current_user)
+    return success_response(data=invoice)
+
+
+@router.post("/payments/bookings/{booking_id}/release-payout")
+async def release_booking_payout(
+    booking_id: uuid.UUID,
+    req: PayoutReleaseRequest,
+    admin_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    released = await PaymentService.release_payout(db, booking_id, admin_user, req)
+    await commit_and_dispatch(db)
+    return success_response(data=released)
 
 
 @router.post("/payments/webhooks/{provider}")

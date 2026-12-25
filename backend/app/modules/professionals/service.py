@@ -2,21 +2,25 @@
 
 import re
 import uuid
+from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.database import system_rls_scope
 from app.core.exceptions import (
     BusinessRuleViolationException,
     ConflictException,
     ForbiddenException,
     NotFoundException,
 )
+from app.modules.bookings.models import Booking
 from app.modules.identity.models import User
 from app.modules.platform.models import VerificationRequest
 from app.modules.portfolios.models import Portfolio
 from app.modules.professionals.models import (
+    AvailabilityBlock,
     Category,
     Equipment,
     ProfessionalProfile,
@@ -25,6 +29,7 @@ from app.modules.professionals.models import (
     ServicePackage,
 )
 from app.modules.professionals.schemas import (
+    AvailabilityBlockCreateRequest,
     EquipmentCreateRequest,
     ProfileCreateRequest,
     ProfileUpdateRequest,
@@ -461,3 +466,138 @@ class ProfessionalService:
             .order_by(VerificationRequest.created_at.desc())
         )
         return list((await db.execute(stmt)).scalars().all())
+
+    @staticmethod
+    async def list_my_availability(
+        db: AsyncSession,
+        current_user: User,
+    ) -> dict[str, Any]:
+        profile = await _require_owned_profile(
+            db, current_user, "You must create a professional profile before managing availability."
+        )
+        blocks = list(
+            (
+                await db.execute(
+                    select(AvailabilityBlock)
+                    .where(AvailabilityBlock.professional_id == profile.id)
+                    .order_by(AvailabilityBlock.blocked_date.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        booked = list(
+            (
+                await db.execute(
+                    select(Booking.shoot_date)
+                    .where(
+                        Booking.professional_id == profile.id,
+                        Booking.booking_status.in_(("confirmed", "in_progress")),
+                    )
+                    .distinct()
+                    .order_by(Booking.shoot_date.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return {"blocked_dates": blocks, "booked_dates": booked}
+
+    @staticmethod
+    async def add_availability_block(
+        db: AsyncSession,
+        current_user: User,
+        req: AvailabilityBlockCreateRequest,
+    ) -> AvailabilityBlock:
+        profile = await _require_owned_profile(
+            db, current_user, "You must create a professional profile before blocking dates."
+        )
+        existing = (
+            await db.execute(
+                select(AvailabilityBlock).where(
+                    AvailabilityBlock.professional_id == profile.id,
+                    AvailabilityBlock.blocked_date == req.blocked_date,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing:
+            raise ConflictException("This date is already marked blocked on your calendar.")
+
+        async with system_rls_scope(db):
+            booked_conflict = (
+                await db.execute(
+                    select(Booking.id).where(
+                        Booking.professional_id == profile.id,
+                        Booking.shoot_date == req.blocked_date,
+                        Booking.booking_status.in_(("confirmed", "in_progress")),
+                    )
+                )
+            ).scalar_one_or_none()
+        if booked_conflict:
+            raise ConflictException("You already have an active confirmed booking on this date.")
+
+        block = AvailabilityBlock(
+            professional_id=profile.id,
+            blocked_date=req.blocked_date,
+            reason=req.reason,
+        )
+        db.add(block)
+        await db.flush()
+        return block
+
+    @staticmethod
+    async def delete_availability_block(
+        db: AsyncSession,
+        current_user: User,
+        block_id: uuid.UUID,
+    ) -> None:
+        profile = await _require_owned_profile(
+            db, current_user, "You must have a professional profile to unblock dates."
+        )
+        block = await db.get(AvailabilityBlock, block_id)
+        if not block:
+            raise NotFoundException("AvailabilityBlock", block_id)
+        if block.professional_id != profile.id:
+            raise ForbiddenException("You do not have permission to unblock this date.")
+        await db.delete(block)
+        await db.flush()
+
+    @staticmethod
+    async def get_public_busy_dates(
+        db: AsyncSession,
+        identifier: str,
+        current_user: User | None = None,
+    ) -> dict[str, Any]:
+        prof = await ProfessionalService.get_by_id_or_slug(db, identifier, current_user=current_user)
+        if db.bind and db.bind.dialect.name == "postgresql":
+            res = await db.execute(
+                text("SELECT busy_date FROM public.get_professional_busy_dates(:pro_id) ORDER BY busy_date ASC"),
+                {"pro_id": prof.id},
+            )
+            dates = list(res.scalars().all())
+        else:
+            blocked = set(
+                (
+                    await db.execute(
+                        select(AvailabilityBlock.blocked_date).where(
+                            AvailabilityBlock.professional_id == prof.id
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            booked = set(
+                (
+                    await db.execute(
+                        select(Booking.shoot_date).where(
+                            Booking.professional_id == prof.id,
+                            Booking.booking_status.in_(("confirmed", "in_progress")),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            dates = sorted(blocked | booked)
+        return {"professional_id": prof.id, "unavailable_dates": dates}

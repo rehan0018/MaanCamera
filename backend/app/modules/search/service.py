@@ -1,5 +1,6 @@
 """Search and comparison service using PostgreSQL structured filtering & ranking."""
 
+import math
 import uuid
 from collections import defaultdict
 from typing import Any
@@ -9,13 +10,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.bookings.models import Booking
 from app.modules.portfolios.models import Portfolio, Project
-from app.modules.professionals.models import Category, ProfessionalProfile, Service
+from app.modules.professionals.models import AvailabilityBlock, Category, ProfessionalProfile, Service
 from app.modules.search.schemas import (
     ComparisonMatrix,
     SearchCandidateResult,
     SearchFilterParams,
     SearchResponse,
 )
+
+
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Calculate great-circle distance in kilometers between two WGS84 coordinates."""
+    r_km = 6371.0
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * (math.sin(dl / 2.0) ** 2)
+    return 2.0 * r_km * math.asin(min(1.0, math.sqrt(a)))
 
 
 class SearchService:
@@ -95,11 +107,17 @@ class SearchService:
                 if busy_ids:
                     query = query.where(~ProfessionalProfile.id.in_(busy_ids))
             else:
-                busy_subq = select(Booking.professional_id).where(
+                busy_bookings = select(Booking.professional_id).where(
                     Booking.shoot_date == params.shoot_date,
                     Booking.booking_status.in_(("confirmed", "in_progress")),
                 )
-                query = query.where(~ProfessionalProfile.id.in_(busy_subq))
+                busy_blocks = select(AvailabilityBlock.professional_id).where(
+                    AvailabilityBlock.blocked_date == params.shoot_date
+                )
+                query = query.where(
+                    ~ProfessionalProfile.id.in_(busy_bookings),
+                    ~ProfessionalProfile.id.in_(busy_blocks),
+                )
 
         # Style keyword filter across headline and bio
         if params.style:
@@ -117,10 +135,12 @@ class SearchService:
         if params.budget_max_paise is not None:
             query = query.where(price_subq.c.min_price <= params.budget_max_paise)
 
-        # Count total
-        count_query = select(func.count()).select_from(query.subquery())
-        total_res = await db.execute(count_query)
-        total = total_res.scalar() or 0
+        use_radius = params.latitude is not None and params.longitude is not None
+        if use_radius:
+            query = query.where(
+                ProfessionalProfile.latitude.is_not(None),
+                ProfessionalProfile.longitude.is_not(None),
+            )
 
         # Composite ranking: exact keyword match boost + verification + Bayesian review average
         bayesian_rank = (
@@ -144,6 +164,54 @@ class SearchService:
             desc(ProfessionalProfile.completed_bookings_count),
             desc(ProfessionalProfile.created_at),
         )
+
+        if use_radius:
+            assert params.latitude is not None and params.longitude is not None
+            all_rows = (await db.execute(query)).all()
+            within_radius: list[tuple[ProfessionalProfile, int | None, float]] = []
+            for p, min_price in all_rows:
+                dist_km = _haversine_km(
+                    params.latitude,
+                    params.longitude,
+                    float(p.latitude),  # type: ignore[arg-type]
+                    float(p.longitude),  # type: ignore[arg-type]
+                )
+                max_dist = params.radius_km if params.radius_km is not None else float(p.service_radius_km or 50)
+                if dist_km <= max_dist:
+                    within_radius.append((p, min_price, round(dist_km, 2)))
+            total = len(within_radius)
+            offset = (params.page - 1) * params.limit
+            paged_radius = within_radius[offset : offset + params.limit]
+            results = [
+                SearchCandidateResult(
+                    id=p.id,
+                    display_name=p.display_name,
+                    slug=p.slug,
+                    headline=p.headline,
+                    profile_image=p.profile_image,
+                    cover_image=p.cover_image,
+                    base_city=p.base_city,
+                    state=p.state,
+                    years_experience=p.years_experience,
+                    avg_rating=float(p.avg_rating),
+                    total_reviews=p.total_reviews,
+                    starting_price_minor=min_price or 0,
+                    verification_status=p.verification_status,
+                    distance_km=dist_km,
+                )
+                for p, min_price, dist_km in paged_radius
+            ]
+            return SearchResponse(
+                total_results=total,
+                page=params.page,
+                limit=params.limit,
+                results=results,
+            )
+
+        # Count total
+        count_query = select(func.count()).select_from(query.subquery())
+        total_res = await db.execute(count_query)
+        total = total_res.scalar() or 0
 
         # Pagination
         offset = (params.page - 1) * params.limit

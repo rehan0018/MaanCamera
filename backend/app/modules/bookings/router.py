@@ -51,6 +51,17 @@ async def update_booking_status(
     return success_response(data=serialized[0].model_dump(mode="json"))
 
 
+@router.post("/bookings/{id}/deliver")
+async def deliver_booking(
+    id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    booking = await BookingService.deliver_booking(db, id, current_user)
+    serialized = await BookingService.serialize_bookings(db, [booking])
+    return success_response(data=serialized[0].model_dump(mode="json"))
+
+
 @router.post("/bookings/{id}/complete")
 async def complete_booking(
     id: uuid.UUID,

@@ -27,6 +27,7 @@ Every runtime dependency used in the MaanCamera codebase has been vetted for com
 | `httpx` | `>=0.27.0` | BSD-3-Clause | Async HTTP client for Ollama & external APIs |
 | `prometheus-client` | `>=0.21.0` | Apache-2.0 | Multiprocess Prometheus metrics instrumentation |
 | `sentry-sdk` | `>=2.19.0` | MIT | Open-source error reporting SDK (GlitchTip/Sentry compatible) |
+| `cryptography` | `>=44.0.0` | Apache-2.0 / BSD-3-Clause | Client-side AES-256-GCM encryption for offsite backups |
 | `pytest` | `>=8.1.1` | MIT | Unit and integration testing |
 | `ruff` | `>=0.3.4` | MIT | Ultra-fast Python linter and formatter |
 
@@ -51,3 +52,7 @@ Every runtime dependency used in the MaanCamera codebase has been vetted for com
 | **Valkey 7.2** | BSD-3-Clause | Linux Foundation Valkey Project |
 | **SeaweedFS** | Apache-2.0 | SeaweedFS distributed object storage |
 | **Ollama** | MIT | Ollama Go / C++ local AI model runtime |
+
+## 4. Temporary Unfixed Advisory Waivers
+
+- **`pillow==13.0.0` (`CVE-2026-137940`)**: Medium-severity overflow in `PIL.ImageMath` `DIV_I`/`MOD_I` (mode `I` TIFF). No fixed version (`13.1.0`) is published on PyPI yet; `celery_app.py` restricts decoding to `{"JPEG", "PNG", "WEBP"}` and never uses `ImageMath`. Remove `--ignore-vuln CVE-2026-137940` from `.github/workflows/ci.yml` as soon as Pillow `13.1.0+` ships.

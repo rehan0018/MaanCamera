@@ -12,6 +12,8 @@ from app.core.responses import success_response
 from app.modules.identity.models import User
 from app.modules.identity.router import get_current_user, get_optional_current_user
 from app.modules.professionals.schemas import (
+    AvailabilityBlockCreateRequest,
+    AvailabilityBlockResponse,
     CategoryResponse,
     EquipmentCreateRequest,
     EquipmentResponse,
@@ -195,6 +197,61 @@ async def submit_verification(
     return success_response(
         data=VerificationRequestResponse.model_validate(row).model_dump(mode="json"),
         status_code=status.HTTP_201_CREATED,
+    )
+
+
+@router.get("/professionals/me/availability")
+async def list_my_availability(
+    current_user: User = Depends(require_professional),
+    db: AsyncSession = Depends(get_db),
+):
+    cal = await ProfessionalService.list_my_availability(db, current_user)
+    return success_response(
+        data={
+            "blocked_dates": [
+                AvailabilityBlockResponse.model_validate(b).model_dump(mode="json")
+                for b in cal["blocked_dates"]
+            ],
+            "booked_dates": [d.isoformat() for d in cal["booked_dates"]],
+        }
+    )
+
+
+@router.post("/professionals/me/availability", status_code=status.HTTP_201_CREATED)
+async def block_my_availability_date(
+    req: AvailabilityBlockCreateRequest,
+    current_user: User = Depends(require_professional),
+    db: AsyncSession = Depends(get_db),
+):
+    block = await ProfessionalService.add_availability_block(db, current_user, req)
+    return success_response(
+        data=AvailabilityBlockResponse.model_validate(block).model_dump(mode="json"),
+        status_code=status.HTTP_201_CREATED,
+    )
+
+
+@router.delete("/professionals/me/availability/{block_id}")
+async def unblock_my_availability_date(
+    block_id: uuid.UUID,
+    current_user: User = Depends(require_professional),
+    db: AsyncSession = Depends(get_db),
+):
+    await ProfessionalService.delete_availability_block(db, current_user, block_id)
+    return success_response(data={"deleted": True, "block_id": str(block_id)})
+
+
+@router.get("/professionals/{id}/availability")
+async def get_professional_availability(
+    id: str,
+    current_user: User | None = Depends(get_optional_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    avail = await ProfessionalService.get_public_busy_dates(db, id, current_user=current_user)
+    return success_response(
+        data={
+            "professional_id": str(avail["professional_id"]),
+            "unavailable_dates": [d.isoformat() for d in avail["unavailable_dates"]],
+        }
     )
 
 

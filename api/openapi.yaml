@@ -783,6 +783,92 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/professionals/me/availability:
+    get:
+      tags:
+      - Professionals & Marketplace
+      summary: List My Availability
+      operationId: list_my_availability_api_v1_professionals_me_availability_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+    post:
+      tags:
+      - Professionals & Marketplace
+      summary: Block My Availability Date
+      operationId: block_my_availability_date_api_v1_professionals_me_availability_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AvailabilityBlockCreateRequest'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/professionals/me/availability/{block_id}:
+    delete:
+      tags:
+      - Professionals & Marketplace
+      summary: Unblock My Availability Date
+      operationId: unblock_my_availability_date_api_v1_professionals_me_availability__block_id__delete
+      parameters:
+      - name: block_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Block Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/professionals/{id}/availability:
+    get:
+      tags:
+      - Professionals & Marketplace
+      summary: Get Professional Availability
+      operationId: get_professional_availability_api_v1_professionals__id__availability_get
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/professionals/{id}:
     get:
       tags:
@@ -1239,6 +1325,42 @@ paths:
           description: Photography or videography style keyword
           title: Style
         description: Photography or videography style keyword
+      - name: latitude
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: number
+            maximum: 90.0
+            minimum: -90.0
+          - type: 'null'
+          description: Search origin latitude
+          title: Latitude
+        description: Search origin latitude
+      - name: longitude
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: number
+            maximum: 180.0
+            minimum: -180.0
+          - type: 'null'
+          description: Search origin longitude
+          title: Longitude
+        description: Search origin longitude
+      - name: radius_km
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: number
+            maximum: 2000.0
+            exclusiveMinimum: 0.0
+          - type: 'null'
+          description: Search radius in km
+          title: Radius Km
+        description: Search radius in km
       - name: verified_only
         in: query
         required: false
@@ -1605,6 +1727,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bookings/{id}/deliver:
+    post:
+      tags:
+      - Bookings
+      summary: Deliver Booking
+      operationId: deliver_booking_api_v1_bookings__id__deliver_post
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/bookings/{id}/complete:
     post:
       tags:
@@ -1774,6 +1922,64 @@ paths:
           type: string
           format: uuid
           title: Booking Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/payments/bookings/{booking_id}/invoice:
+    get:
+      tags:
+      - Payments
+      summary: Get Booking Invoice
+      operationId: get_booking_invoice_api_v1_payments_bookings__booking_id__invoice_get
+      parameters:
+      - name: booking_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Booking Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/payments/bookings/{booking_id}/release-payout:
+    post:
+      tags:
+      - Payments
+      summary: Release Booking Payout
+      operationId: release_booking_payout_api_v1_payments_bookings__booking_id__release_payout_post
+      parameters:
+      - name: booking_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Booking Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PayoutReleaseRequest'
       responses:
         '200':
           description: Successful Response
@@ -2209,6 +2415,149 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/disputes:
+    get:
+      tags:
+      - Admin Moderation & Trust
+      summary: List Disputed Bookings
+      operationId: list_disputed_bookings_api_v1_admin_disputes_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 100
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/bookings:
+    get:
+      tags:
+      - Admin Moderation & Trust
+      summary: List Admin Bookings
+      operationId: list_admin_bookings_api_v1_admin_bookings_get
+      parameters:
+      - name: booking_status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^(pending_payment|confirmed|in_progress|completed|cancelled|disputed)$
+          - type: 'null'
+          title: Booking Status
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 100
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/users:
+    get:
+      tags:
+      - Admin Moderation & Trust
+      summary: List Admin Users
+      operationId: list_admin_users_api_v1_admin_users_get
+      parameters:
+      - name: role_filter
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^(customer|professional|admin)$
+          - type: 'null'
+          title: Role Filter
+      - name: status_filter
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^(active|suspended)$
+          - type: 'null'
+          title: Status Filter
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 100
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/users/{id}/status:
+    patch:
+      tags:
+      - Admin Moderation & Trust
+      summary: Update Admin User Status
+      operationId: update_admin_user_status_api_v1_admin_users__id__status_patch
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserStatusUpdateRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/search/ai:
     post:
       tags:
@@ -2305,8 +2654,164 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/conversations:
+    post:
+      tags:
+      - Messaging
+      summary: Create Conversation
+      operationId: create_conversation_api_v1_conversations_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConversationCreateRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      tags:
+      - Messaging
+      summary: List Conversations
+      operationId: list_conversations_api_v1_conversations_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/conversations/{conversation_id}/messages:
+    get:
+      tags:
+      - Messaging
+      summary: List Conversation Messages
+      operationId: list_conversation_messages_api_v1_conversations__conversation_id__messages_get
+      parameters:
+      - name: conversation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Conversation Id
+      - name: mark_read
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: true
+          title: Mark Read
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - Messaging
+      summary: Post Conversation Message
+      operationId: post_conversation_message_api_v1_conversations__conversation_id__messages_post
+      parameters:
+      - name: conversation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Conversation Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageCreateRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
+    AvailabilityBlockCreateRequest:
+      properties:
+        blocked_date:
+          type: string
+          format: date
+          title: Blocked Date
+        reason:
+          anyOf:
+          - type: string
+            maxLength: 200
+          - type: 'null'
+          title: Reason
+      type: object
+      required:
+      - blocked_date
+      title: AvailabilityBlockCreateRequest
     BankTransferConfirmRequest:
       properties:
         reference_id:
@@ -2442,6 +2947,28 @@ components:
       required:
       - reason
       title: ContentReportRequest
+    ConversationCreateRequest:
+      properties:
+        booking_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Booking Id
+        enquiry_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Enquiry Id
+        professional_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Professional Id
+      type: object
+      title: ConversationCreateRequest
     CreatePaymentOrderRequest:
       properties:
         booking_id:
@@ -2594,6 +3121,33 @@ components:
           title: Detail
       type: object
       title: HTTPValidationError
+    MessageCreateRequest:
+      properties:
+        message_type:
+          type: string
+          enum:
+          - text
+          - image
+          - quotation
+          - booking_update
+          - system
+          title: Message Type
+          default: text
+        content:
+          type: string
+          maxLength: 4000
+          minLength: 1
+          title: Content
+        attachment_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Attachment Id
+      type: object
+      required:
+      - content
+      title: MessageCreateRequest
     NaturalLanguageSearchRequest:
       properties:
         query:
@@ -2632,6 +3186,23 @@ components:
       required:
       - email
       title: PasswordResetRequest
+    PayoutReleaseRequest:
+      properties:
+        reference_id:
+          type: string
+          maxLength: 90
+          minLength: 3
+          title: Reference Id
+        notes:
+          anyOf:
+          - type: string
+            maxLength: 500
+          - type: 'null'
+          title: Notes
+      type: object
+      required:
+      - reference_id
+      title: PayoutReleaseRequest
     PhoneOtpConfirmRequest:
       properties:
         phone:
@@ -3378,6 +3949,22 @@ components:
       - email
       - password
       title: UserRegisterRequest
+    UserStatusUpdateRequest:
+      properties:
+        status:
+          type: string
+          pattern: ^(active|suspended)$
+          title: Status
+        reason:
+          anyOf:
+          - type: string
+            maxLength: 500
+          - type: 'null'
+          title: Reason
+      type: object
+      required:
+      - status
+      title: UserStatusUpdateRequest
     ValidationError:
       properties:
         loc:

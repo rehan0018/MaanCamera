@@ -41,3 +41,17 @@ class AdminReportItemResponse(BaseModel):
     details: str | None = None
     status: str
     created_at: datetime
+
+
+class UserStatusUpdateRequest(BaseModel):
+    status: str = Field(..., pattern="^(active|suspended)$")
+    reason: str | None = Field(None, max_length=500)
+
+
+class AdminUserItemResponse(BaseModel):
+    id: uuid.UUID
+    full_name: str
+    email: str | None = None
+    role: str
+    status: str
+    created_at: datetime

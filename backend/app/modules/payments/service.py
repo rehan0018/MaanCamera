@@ -31,12 +31,60 @@ from app.modules.payments.schemas import (
     CreatePaymentOrderResponse,
     PaymentLedgerEntryResponse,
     PaymentResponse,
+    PayoutReleaseRequest,
     RefundRequest,
     RefundResponse,
     VerifyPaymentRequest,
 )
 from app.modules.platform.models import AuditLog, IdempotencyRecord
+from app.modules.professionals.models import ProfessionalProfile
 from app.modules.quotations.models import Quotation
+
+
+def _summarize_ledger_totals(ledger: list[PaymentLedgerEntry]) -> dict[str, int]:
+    """Summarize cumulative capture, refund, commission, hold, and payout amounts from ledger entries."""
+    captured_credit = sum(
+        e.amount_minor for e in ledger if e.entry_type == "payment_captured" and e.direction == "credit"
+    )
+    captured_debit = sum(
+        e.amount_minor for e in ledger if e.entry_type == "payment_captured" and e.direction == "debit"
+    )
+    refund_debit = sum(
+        e.amount_minor for e in ledger if e.entry_type == "refund_issued" and e.direction == "debit"
+    )
+    refund_credit = sum(
+        e.amount_minor for e in ledger if e.entry_type == "refund_issued" and e.direction == "credit"
+    )
+    comm_debit = sum(
+        e.amount_minor for e in ledger if e.entry_type == "platform_commission" and e.direction == "debit"
+    )
+    comm_credit = sum(
+        e.amount_minor for e in ledger if e.entry_type == "platform_commission" and e.direction == "credit"
+    )
+    hold_credit = sum(
+        e.amount_minor for e in ledger if e.entry_type == "payout_hold" and e.direction == "credit"
+    )
+    hold_debit = sum(
+        e.amount_minor for e in ledger if e.entry_type == "payout_hold" and e.direction == "debit"
+    )
+    released_credit = sum(
+        e.amount_minor for e in ledger if e.entry_type == "payout_released" and e.direction == "credit"
+    )
+    released_debit = sum(
+        e.amount_minor for e in ledger if e.entry_type == "payout_released" and e.direction == "debit"
+    )
+
+    gross_captured = max(0, captured_credit - captured_debit)
+    total_refunded = max(0, refund_debit - refund_credit)
+    return {
+        "gross_captured_minor": gross_captured,
+        "total_refunded_minor": total_refunded,
+        "net_collected_minor": max(0, gross_captured - total_refunded),
+        "platform_commission_minor": max(0, comm_debit - comm_credit),
+        "commission_reversed_minor": max(0, comm_credit),
+        "payout_hold_minor": max(0, hold_credit - hold_debit),
+        "payout_released_minor": max(0, released_credit - released_debit),
+    }
 
 
 def compute_mock_signature(order_id: str, payment_id: str) -> str:
@@ -961,17 +1009,179 @@ class PaymentService:
             .scalars()
             .all()
         )
+        ledger_summary = _summarize_ledger_totals(ledger)
         return {
             "booking_id": str(booking.id),
             "agreed_amount_minor": booking.agreed_amount_minor,
             "paid_amount_minor": booking.paid_amount_minor,
             "remaining_amount_minor": max(0, booking.agreed_amount_minor - (booking.paid_amount_minor or 0)),
+            "ledger_summary": ledger_summary,
             "payments": [PaymentResponse.model_validate(p).model_dump(mode="json") for p in payments],
             "refunds": [RefundResponse.model_validate(r).model_dump(mode="json") for r in refunds],
             "ledger_entries": [
                 PaymentLedgerEntryResponse.model_validate(entry).model_dump(mode="json")
                 for entry in ledger
             ],
+        }
+
+    @staticmethod
+    async def release_payout(
+        db: AsyncSession, booking_id: uuid.UUID, admin_user: User, req: PayoutReleaseRequest
+    ) -> dict[str, Any]:
+        """Release held escrow payout after booking completion and customer acceptance."""
+        booking = (
+            await db.execute(select(Booking).where(Booking.id == booking_id).with_for_update())
+        ).scalar_one_or_none()
+        if not booking:
+            raise NotFoundException("Booking", booking_id)
+
+        if booking.booking_status != "completed" or booking.completion_status != "customer_accepted":
+            raise BusinessRuleViolationException(
+                "Booking must be completed and accepted by the customer before releasing payout."
+            )
+
+        ledger = list(
+            (
+                await db.execute(
+                    select(PaymentLedgerEntry)
+                    .where(PaymentLedgerEntry.booking_id == booking.id)
+                    .order_by(PaymentLedgerEntry.created_at.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        totals = _summarize_ledger_totals(ledger)
+        hold_minor = totals["payout_hold_minor"]
+        if hold_minor <= 0:
+            raise BusinessRuleViolationException(
+                "No pending payout hold remains to release for this booking."
+            )
+
+        ref_note = f"Payout released (ref={req.reference_id})" + (
+            f" — {req.notes}" if req.notes else ""
+        )
+        db.add(
+            PaymentLedgerEntry(
+                booking_id=booking.id,
+                entry_type="payout_hold",
+                direction="debit",
+                amount_minor=hold_minor,
+                currency_code=booking.currency_code,
+                notes=ref_note,
+            )
+        )
+        db.add(
+            PaymentLedgerEntry(
+                booking_id=booking.id,
+                entry_type="payout_released",
+                direction="credit",
+                amount_minor=hold_minor,
+                currency_code=booking.currency_code,
+                notes=ref_note,
+            )
+        )
+        db.add(
+            AuditLog(
+                actor_user_id=admin_user.id,
+                action="payout_released",
+                resource_type="booking",
+                resource_id=booking.id,
+                metadata_payload={
+                    "booking_id": str(booking.id),
+                    "amount_minor": hold_minor,
+                    "reference_id": req.reference_id,
+                    "notes": req.notes,
+                },
+            )
+        )
+        await db.flush()
+
+        prof = await db.get(ProfessionalProfile, booking.professional_id)
+        if prof:
+            pro_owner = await db.get(User, prof.owner_user_id)
+            if pro_owner and pro_owner.email:
+                pro_email = pro_owner.email
+                amt_inr = hold_minor / 100
+                ref_copy = req.reference_id
+
+                async def _notify_payout() -> None:
+                    with contextlib.suppress(Exception):
+                        await send_email_notification(
+                            recipient=pro_email,
+                            subject="MaanCamera Payout Released",
+                            body=f"Payout of INR {amt_inr:,.2f} has been released (ref: {ref_copy}).",
+                            event_type="payout_released",
+                        )
+
+                register_after_commit(db, _notify_payout)
+
+        updated_summary = {
+            **totals,
+            "payout_hold_minor": 0,
+            "payout_released_minor": totals["payout_released_minor"] + hold_minor,
+        }
+        return {
+            "booking_id": str(booking.id),
+            "released_amount_minor": hold_minor,
+            "currency_code": booking.currency_code,
+            "reference_id": req.reference_id,
+            "notes": req.notes,
+            "ledger_summary": updated_summary,
+        }
+
+    @staticmethod
+    async def get_booking_invoice(
+        db: AsyncSession, booking_id: uuid.UUID, current_user: User
+    ) -> dict[str, Any]:
+        """Generate participant-scoped GST commission and settlement breakdown for a booking."""
+        booking = await BookingService.get_booking_by_id(db, booking_id, current_user)
+        customer = await db.get(User, booking.customer_id)
+        prof = await db.get(ProfessionalProfile, booking.professional_id)
+        ledger = list(
+            (
+                await db.execute(
+                    select(PaymentLedgerEntry)
+                    .where(PaymentLedgerEntry.booking_id == booking.id)
+                    .order_by(PaymentLedgerEntry.created_at.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        totals = _summarize_ledger_totals(ledger)
+        commission_minor = totals["platform_commission_minor"]
+        gst_total_minor = (commission_minor * 18) // 118
+        cgst_minor = gst_total_minor // 2
+        sgst_minor = gst_total_minor - cgst_minor
+        taxable_minor = commission_minor - gst_total_minor
+
+        issued_ts = booking.created_at or datetime.now(UTC)
+        return {
+            "invoice_number": f"MC-INV-{issued_ts.strftime('%Y%m')}-{str(booking.id)[:8].upper()}",
+            "issued_at": datetime.now(UTC).isoformat(),
+            "booking_id": str(booking.id),
+            "booking_status": booking.booking_status,
+            "completion_status": booking.completion_status,
+            "shoot_date": booking.shoot_date.isoformat(),
+            "currency_code": booking.currency_code,
+            "customer_name": customer.full_name if customer else "Customer",
+            "professional_name": prof.display_name if prof else "Professional",
+            "agreed_amount_minor": booking.agreed_amount_minor,
+            "gross_captured_minor": totals["gross_captured_minor"],
+            "total_refunded_minor": totals["total_refunded_minor"],
+            "net_collected_minor": totals["net_collected_minor"],
+            "commission_bps": settings.PLATFORM_COMMISSION_BPS,
+            "platform_commission_minor": commission_minor,
+            "commission_reversed_minor": totals["commission_reversed_minor"],
+            "gst_mode": "inclusive_18_pct",
+            "gst_rate_bps": 1800,
+            "commission_taxable_minor": taxable_minor,
+            "cgst_minor": cgst_minor,
+            "sgst_minor": sgst_minor,
+            "gst_total_minor": gst_total_minor,
+            "payout_hold_minor": totals["payout_hold_minor"],
+            "payout_released_minor": totals["payout_released_minor"],
         }
 
     @staticmethod

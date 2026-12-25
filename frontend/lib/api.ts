@@ -121,6 +121,7 @@ export interface SearchCandidate {
   verification_status: string;
   match_score?: number | null;
   match_explanation?: string | null;
+  distance_km?: number | null;
 }
 
 export interface SearchProfessionalsResult {
@@ -430,14 +431,106 @@ export interface PaymentLedgerEntryItem {
   created_at: string;
 }
 
+export interface LedgerSummary {
+  gross_captured_minor: number;
+  total_refunded_minor: number;
+  net_collected_minor: number;
+  platform_commission_minor: number;
+  commission_reversed_minor: number;
+  payout_hold_minor: number;
+  payout_released_minor: number;
+}
+
 export interface BookingPaymentSummary {
   booking_id: string;
   agreed_amount_minor: number;
   paid_amount_minor: number;
   remaining_amount_minor: number;
+  ledger_summary?: LedgerSummary;
   payments: PaymentItem[];
   refunds: RefundItem[];
   ledger_entries: PaymentLedgerEntryItem[];
+}
+
+export interface BookingInvoice {
+  invoice_number: string;
+  issued_at: string;
+  booking_id: string;
+  booking_status: string;
+  completion_status: string;
+  shoot_date: string;
+  currency_code: string;
+  customer_name: string;
+  professional_name: string;
+  agreed_amount_minor: number;
+  gross_captured_minor: number;
+  total_refunded_minor: number;
+  net_collected_minor: number;
+  commission_bps: number;
+  platform_commission_minor: number;
+  commission_reversed_minor: number;
+  gst_mode: string;
+  gst_rate_bps: number;
+  commission_taxable_minor: number;
+  cgst_minor: number;
+  sgst_minor: number;
+  gst_total_minor: number;
+  payout_hold_minor: number;
+  payout_released_minor: number;
+}
+
+export interface AvailabilityBlockItem {
+  id: string;
+  professional_id: string;
+  blocked_date: string;
+  reason?: string | null;
+  created_at: string;
+}
+
+export interface MyAvailabilityResult {
+  blocked_dates: AvailabilityBlockItem[];
+  booked_dates: string[];
+}
+
+export interface PublicAvailabilityResult {
+  professional_id: string;
+  unavailable_dates: string[];
+}
+
+export interface ConversationParticipantItem {
+  user_id: string;
+  participant_role: string;
+  full_name?: string | null;
+}
+
+export interface MessageItem {
+  id: string;
+  conversation_id: string;
+  sender_id: string;
+  message_type: string;
+  content: string;
+  attachment_id?: string | null;
+  read_at?: string | null;
+  created_at: string;
+}
+
+export interface ConversationItem {
+  id: string;
+  enquiry_id?: string | null;
+  booking_id?: string | null;
+  created_at: string;
+  participants: ConversationParticipantItem[];
+  unread_count: number;
+  last_message?: MessageItem | null;
+}
+
+export interface AdminUserItem {
+  id: string;
+  full_name: string;
+  email?: string | null;
+  role: string;
+  status: string;
+  created_at: string;
 }
 
 export interface ReviewItem {
@@ -657,6 +750,9 @@ export const api = {
     budget_min_paise?: number;
     budget_max_paise?: number;
     style?: string;
+    latitude?: number;
+    longitude?: number;
+    radius_km?: number;
     verified_only?: boolean;
     page?: number;
     limit?: number;
@@ -669,6 +765,9 @@ export const api = {
     if (params.budget_min_paise !== undefined) query.set("budget_min_paise", params.budget_min_paise.toString());
     if (params.budget_max_paise !== undefined) query.set("budget_max_paise", params.budget_max_paise.toString());
     if (params.style) query.set("style", params.style);
+    if (params.latitude !== undefined) query.set("latitude", params.latitude.toString());
+    if (params.longitude !== undefined) query.set("longitude", params.longitude.toString());
+    if (params.radius_km !== undefined) query.set("radius_km", params.radius_km.toString());
     if (params.verified_only) query.set("verified_only", "true");
     if (params.page) query.set("page", params.page.toString());
     if (params.limit) query.set("limit", params.limit.toString());
@@ -693,6 +792,18 @@ export const api = {
 
   // Professionals & Portfolios
   getProfessional: (id: string) => apiFetch<ProfessionalDetail>(`/professionals/${id}`),
+  getProfessionalAvailability: (id: string) =>
+    apiFetch<PublicAvailabilityResult>(`/professionals/${id}/availability`),
+  getMyAvailability: () => apiFetch<MyAvailabilityResult>("/professionals/me/availability"),
+  createAvailabilityBlock: (data: ApiSchemas["AvailabilityBlockCreateRequest"]) =>
+    apiFetch<AvailabilityBlockItem>("/professionals/me/availability", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  deleteAvailabilityBlock: (blockId: string) =>
+    apiFetch<{ deleted: boolean; block_id: string }>(`/professionals/me/availability/${blockId}`, {
+      method: "DELETE",
+    }),
   getProfessionalReviews: (id: string) => apiFetch<ReviewItem[]>(`/professionals/${id}/reviews`),
   getProfessionalPortfolios: (id: string) => apiFetch<PortfolioItem[]>(`/professionals/${id}/portfolios`),
   getMyProfile: () => apiFetch<ProfessionalDetail | null>("/professionals/me"),
@@ -825,6 +936,8 @@ export const api = {
   getBooking: (bookingId: string) => apiFetch<BookingItem>(`/bookings/${bookingId}`),
   updateBookingStatus: (bookingId: string, data: ApiSchemas["BookingStatusUpdate"]) =>
     apiFetch<BookingItem>(`/bookings/${bookingId}/status`, { method: "PATCH", body: JSON.stringify(data) }),
+  deliverBooking: (bookingId: string) =>
+    apiFetch<BookingItem>(`/bookings/${bookingId}/deliver`, { method: "POST" }),
   completeBooking: (bookingId: string) =>
     apiFetch<BookingItem>(`/bookings/${bookingId}/complete`, { method: "POST" }),
   cancelBooking: (bookingId: string, data: ApiSchemas["BookingCancelRequest"]) =>
@@ -847,6 +960,13 @@ export const api = {
     apiFetch<PaymentItem>(`/payments/${paymentId}/mock-capture`, { method: "POST" }),
   getBookingPayments: (bookingId: string) =>
     apiFetch<BookingPaymentSummary>(`/payments/bookings/${bookingId}`),
+  getBookingInvoice: (bookingId: string) =>
+    apiFetch<BookingInvoice>(`/payments/bookings/${bookingId}/invoice`),
+  releaseBookingPayout: (bookingId: string, data: ApiSchemas["PayoutReleaseRequest"]) =>
+    apiFetch<{ booking_id: string; released_amount_minor: number; reference_id: string; ledger_summary: LedgerSummary }>(
+      `/payments/bookings/${bookingId}/release-payout`,
+      { method: "POST", body: JSON.stringify(data) }
+    ),
   refundPayment: (paymentId: string, data: ApiSchemas["RefundRequest"]) =>
     apiFetch<RefundItem>(`/payments/${paymentId}/refund`, { method: "POST", body: JSON.stringify(data) }),
   submitReview: (bookingId: string, review: ApiSchemas["ReviewCreateRequest"]) =>
@@ -878,6 +998,35 @@ export const api = {
     apiFetch<AdminReportItem[]>(`/admin/reports?report_status=${encodeURIComponent(reportStatus)}`),
   resolveReport: (reportId: string, data: ApiSchemas["ReportResolutionRequest"]) =>
     apiFetch<AdminReportItem>(`/admin/reports/${reportId}/resolve`, { method: "POST", body: JSON.stringify(data) }),
+  listAdminDisputes: () => apiFetch<BookingItem[]>("/admin/disputes"),
+  listAdminBookings: (bookingStatus?: string) =>
+    apiFetch<BookingItem[]>(
+      bookingStatus ? `/admin/bookings?booking_status=${encodeURIComponent(bookingStatus)}` : "/admin/bookings"
+    ),
+  listAdminUsers: (params?: { role_filter?: string; status_filter?: string }) => {
+    const query = new URLSearchParams();
+    if (params?.role_filter) query.set("role_filter", params.role_filter);
+    if (params?.status_filter) query.set("status_filter", params.status_filter);
+    const suffix = query.toString();
+    return apiFetch<AdminUserItem[]>(suffix ? `/admin/users?${suffix}` : "/admin/users");
+  },
+  updateAdminUserStatus: (userId: string, data: ApiSchemas["UserStatusUpdateRequest"]) =>
+    apiFetch<{ id: string; status: string }>(`/admin/users/${userId}/status`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    }),
   reconcilePayments: (olderThanMinutes = 15) =>
     apiFetch<ReconcileResult>(`/payments/admin/reconcile?older_than_minutes=${olderThanMinutes}`, { method: "POST" }),
+
+  // Participant Messaging
+  createConversation: (data: ApiSchemas["ConversationCreateRequest"]) =>
+    apiFetch<ConversationItem>("/conversations", { method: "POST", body: JSON.stringify(data) }),
+  listConversations: () => apiFetch<ConversationItem[]>("/conversations"),
+  getConversationMessages: (conversationId: string, markRead = true) =>
+    apiFetch<MessageItem[]>(`/conversations/${conversationId}/messages?mark_read=${markRead ? "true" : "false"}`),
+  postConversationMessage: (conversationId: string, data: ApiSchemas["MessageCreateRequest"]) =>
+    apiFetch<MessageItem>(`/conversations/${conversationId}/messages`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
 };

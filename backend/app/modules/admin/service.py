@@ -4,7 +4,7 @@ import contextlib
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import register_after_commit
@@ -13,11 +13,16 @@ from app.integrations.notifications.mailer import send_email_notification
 from app.integrations.storage.s3 import storage_service
 from app.modules.admin.schemas import (
     AdminReportItemResponse,
+    AdminUserItemResponse,
     AdminVerificationItemResponse,
     ReportResolutionRequest,
+    UserStatusUpdateRequest,
     VerificationDecisionRequest,
 )
-from app.modules.identity.models import User
+from app.modules.bookings.models import Booking
+from app.modules.bookings.schemas import BookingResponse
+from app.modules.bookings.service import BookingService
+from app.modules.identity.models import User, UserSession
 from app.modules.platform.models import AuditLog, VerificationRequest
 from app.modules.portfolios.models import Project
 from app.modules.professionals.models import ProfessionalProfile
@@ -197,3 +202,77 @@ class AdminService:
         )
         await db.flush()
         return report
+
+    @staticmethod
+    async def list_bookings(
+        db: AsyncSession,
+        booking_status: str | None = None,
+        limit: int = 100,
+    ) -> list[BookingResponse]:
+        stmt = select(Booking).order_by(desc(Booking.created_at)).limit(limit)
+        if booking_status:
+            stmt = (
+                select(Booking)
+                .where(Booking.booking_status == booking_status)
+                .order_by(desc(Booking.created_at))
+                .limit(limit)
+            )
+        rows = list((await db.execute(stmt)).scalars().all())
+        return await BookingService.serialize_bookings(db, rows)
+
+    @staticmethod
+    async def list_users(
+        db: AsyncSession,
+        role_filter: str | None = None,
+        status_filter: str | None = None,
+        limit: int = 100,
+    ) -> list[AdminUserItemResponse]:
+        stmt = select(User).order_by(desc(User.created_at)).limit(limit)
+        if role_filter:
+            stmt = stmt.where(User.role == role_filter)
+        if status_filter:
+            stmt = stmt.where(User.status == status_filter)
+        users = list((await db.execute(stmt)).scalars().all())
+        return [
+            AdminUserItemResponse(
+                id=u.id,
+                full_name=u.full_name,
+                email=u.email,
+                role=u.role,
+                status=u.status,
+                created_at=u.created_at,
+            )
+            for u in users
+        ]
+
+    @staticmethod
+    async def update_user_status(
+        db: AsyncSession,
+        user_id: uuid.UUID,
+        admin_user: User,
+        req: UserStatusUpdateRequest,
+    ) -> User:
+        if user_id == admin_user.id and req.status == "suspended":
+            raise BusinessRuleViolationException("Administrators cannot suspend their own account.")
+        target = await db.get(User, user_id)
+        if not target:
+            raise NotFoundException("User", user_id)
+        previous = target.status
+        target.status = req.status
+        if req.status == "suspended":
+            await db.execute(
+                update(UserSession)
+                .where(UserSession.user_id == target.id, UserSession.revoked_at.is_(None))
+                .values(revoked_at=datetime.now(UTC))
+            )
+        db.add(
+            AuditLog(
+                actor_user_id=admin_user.id,
+                action="admin_user_status_changed",
+                resource_type="user",
+                resource_id=target.id,
+                metadata_payload={"from": previous, "to": req.status, "reason": req.reason},
+            )
+        )
+        await db.flush()
+        return target

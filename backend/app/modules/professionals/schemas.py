@@ -1,7 +1,7 @@
 """Schemas for professional profiles, skills, equipment, and services."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -183,4 +183,18 @@ class VerificationRequestResponse(BaseModel):
     status: str
     notes: str | None = None
     reviewed_at: datetime | None = None
+
+
+class AvailabilityBlockCreateRequest(BaseModel):
+    blocked_date: date
+    reason: str | None = Field(None, max_length=200)
+
+
+class AvailabilityBlockResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    professional_id: uuid.UUID
+    blocked_date: date
+    reason: str | None = None
     created_at: datetime

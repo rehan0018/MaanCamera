@@ -4,7 +4,7 @@
 - Public ingress is terminated exclusively by Caddy (`infra/caddy/Caddyfile`) on ports `80`/`443`.
 - Backend (`:8000`) and Frontend (`:3000`) use `expose:` on `maancamera_edge` with zero host port bindings and memory/CPU resource limits across all production services.
 - Postgres, Valkey, SeaweedFS, Ollama, Prometheus, Alertmanager, Promtail, Loki, Grafana, and exporters operate exclusively inside `maancamera_internal` (`internal: true`).
-- `/metrics` is blocked at the Caddy edge (`403 Forbidden`) and scraped internally by Prometheus across multiprocess workers (`PROMETHEUS_MULTIPROC_DIR`), alongside `postgres_exporter`, `valkey_exporter`, and `celery_exporter`, evaluating `infra/monitoring/alerts.yml` and routing notifications via `infra/monitoring/alertmanager.yml` (`ALERT_WEBHOOK_URL`). Promtail (`infra/monitoring/promtail.yml`) ships container logs directly to Loki.
+- `/metrics` is blocked at the Caddy edge (`403 Forbidden`) and scraped internally by Prometheus across multiprocess workers (`PROMETHEUS_MULTIPROC_DIR`), alongside `postgres_exporter`, `valkey_exporter`, and `celery_exporter`, evaluating `infra/monitoring/alerts.yml`. `infra/scripts/alertmanager-start.sh` fails closed unless at least one built-in receiver (`ALERT_SLACK_WEBHOOK_URL` via Slack, `ALERT_EMAIL_TO` + `SMTP_HOST` via Email, or a non-loopback `ALERT_WEBHOOK_URL`) is configured. Promtail (`infra/monitoring/promtail.yml`) ships container logs directly to Loki.
 - Enable the full FOSS observability stack (`prometheus`, `alertmanager`, `loki`, `promtail`, `grafana`, exporters) using:
   ```bash
   docker compose -f docker-compose.prod.yml --profile monitoring up -d
@@ -13,7 +13,8 @@
 
 ## 2. Database Backup, WAL Archiving & Verified Restore Drill
 Use PostgreSQL 16 client tools matching the `pgvector/pgvector:pg16` database container so `pg_dump` / `pg_restore` major versions stay aligned.
-- Production Compose configures PostgreSQL `wal_level=replica` and `archive_mode=on` archiving WAL segments into `postgres_prod_wal`, runs daily `pg_dump` (`db_backup` -> `postgres_prod_backups`), and runs `offsite_backup` (`infra/scripts/offsite_backup.py`) to replicate dumps, `.sha256` manifests, WAL archives, and SeaweedFS media buckets (`mc-public-portfolios`, `mc-private-originals`) to off-host S3-compatible storage (`S3_BACKUP_BUCKET`).
+- Production Compose configures PostgreSQL `wal_level=replica` and `archive_mode=on` archiving WAL segments into `postgres_prod_wal`, runs daily `pg_dump` (`db_backup` -> `postgres_prod_backups`), and runs `offsite_backup` (`infra/scripts/offsite_backup.py`) to **encrypt client-side with AES-256-GCM-AAD (`BACKUP_ENCRYPTION_KEY`)** and upload `.enc` dumps, `.sha256` manifests, WAL archives, and SeaweedFS media buckets (`mc-public-portfolios`, `mc-private-originals`) to off-host S3-compatible storage (`S3_BACKUP_BUCKET`).
+  - Decrypt an offsite object prior to restore verification: `BACKUP_ENCRYPTION_KEY=<key> python infra/scripts/offsite_backup.py decrypt <file.dump.enc> <file.dump> <s3_object_key>`.
 1. Manual compressed PostgreSQL dump + SHA-256 checksum:
    ```bash
    POSTGRES_USER=maancamera POSTGRES_DB=maancamera_db BACKUP_DIR=/var/backups/maancamera ./infra/scripts/backup.sh

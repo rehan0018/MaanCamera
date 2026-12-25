@@ -1,15 +1,71 @@
-"""Offsite S3-compatible replication for PostgreSQL dumps, WAL archives, and SeaweedFS media."""
+"""Authenticated AES-256-GCM encrypted offsite S3 replication for DB dumps, WAL, and SeaweedFS media."""
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
 import boto3
 from botocore.client import Config
 from botocore.exceptions import BotoCoreError, ClientError
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+_ENCRYPTION_MAGIC = b"MCENC1"
+_NONCE_BYTES = 12
+_TAG_BYTES = 16
+_HEADER_OVERHEAD = len(_ENCRYPTION_MAGIC) + _NONCE_BYTES + _TAG_BYTES
+
+
+def parse_backup_encryption_key(raw_key: str) -> bytes:
+    """Decode and validate a 256-bit (32-byte) AES-GCM backup encryption key from hex or base64."""
+    cleaned = raw_key.strip()
+    if not cleaned:
+        raise ValueError("BACKUP_ENCRYPTION_KEY is required for offsite encrypted backups.")
+    if len(cleaned) == 64:
+        try:
+            key = bytes.fromhex(cleaned)
+            if len(key) == 32:
+                return key
+        except ValueError:
+            pass
+    for decoder in (base64.urlsafe_b64decode, base64.b64decode):
+        try:
+            padded = cleaned + ("=" * (-len(cleaned) % 4))
+            decoded = decoder(padded.encode("ascii"))
+            if len(decoded) == 32:
+                return decoded
+        except (binascii.Error, ValueError):
+            continue
+    raise ValueError(
+        "BACKUP_ENCRYPTION_KEY must decode to exactly 32 bytes (64 hex characters or 32-byte base64)."
+    )
+
+
+def encrypt_backup_bytes(plaintext: bytes, key: bytes, *, aad: str) -> bytes:
+    """Encrypt backup bytes with AES-256-GCM bound to the offsite object key as AAD."""
+    if len(key) != 32:
+        raise ValueError("Encryption key must be 32 bytes for AES-256-GCM.")
+    nonce = os.urandom(_NONCE_BYTES)
+    ciphertext = AESGCM(key).encrypt(nonce, plaintext, aad.encode("utf-8"))
+    return _ENCRYPTION_MAGIC + nonce + ciphertext
+
+
+def decrypt_backup_bytes(payload: bytes, key: bytes, *, aad: str) -> bytes:
+    """Authenticate and decrypt a backup payload created by encrypt_backup_bytes."""
+    if len(key) != 32:
+        raise ValueError("Decryption key must be 32 bytes for AES-256-GCM.")
+    if not payload.startswith(_ENCRYPTION_MAGIC) or len(payload) < _HEADER_OVERHEAD:
+        raise ValueError("Encrypted backup payload is missing valid MCENC1 header.")
+    nonce_start = len(_ENCRYPTION_MAGIC)
+    nonce_end = nonce_start + _NONCE_BYTES
+    nonce = payload[nonce_start:nonce_end]
+    ciphertext = payload[nonce_end:]
+    return AESGCM(key).decrypt(nonce, ciphertext, aad.encode("utf-8"))
 
 
 def _build_s3_client(
@@ -38,51 +94,62 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _remote_matches(dest_s3: Any, bucket: str, key: str, size_bytes: int, extra_tag: str | None = None) -> bool:
+def _encrypted_remote_matches(
+    dest_s3: Any,
+    bucket: str,
+    key: str,
+    plain_size_bytes: int,
+    plain_checksum: str,
+) -> bool:
     try:
         head = dest_s3.head_object(Bucket=bucket, Key=key)
     except (ClientError, BotoCoreError, OSError):
         return False
-    if int(head.get("ContentLength", -1)) != size_bytes:
+    expected_cipher_size = plain_size_bytes + _HEADER_OVERHEAD
+    if int(head.get("ContentLength", -1)) != expected_cipher_size:
         return False
-    if extra_tag is not None:
-        meta = head.get("Metadata") or {}
-        if meta.get("source-checksum") != extra_tag:
-            return False
-    return True
+    meta = head.get("Metadata") or {}
+    return (
+        meta.get("source-checksum") == plain_checksum
+        and meta.get("encryption") == "AES-256-GCM-AAD"
+    )
 
 
 def sync_directory_to_offsite(
     dest_s3: Any,
     dest_bucket: str,
-    local_dir: Path,
-    key_prefix: str,
-    *,
-    exclude_suffixes: tuple[str, ...] = (".tmp", ".partial"),
+    source_dir: Path,
+    prefix: str,
+    encryption_key: bytes,
 ) -> dict[str, int]:
-    """Upload new or modified local backup files (pg_dump/WAL) to offsite S3 storage."""
+    if len(encryption_key) != 32:
+        raise RuntimeError("A valid 32-byte encryption_key is required before offsite upload.")
+    if not source_dir.exists():
+        return {"uploaded": 0, "skipped": 0}
     uploaded = 0
     skipped = 0
-    if not local_dir.exists() or not local_dir.is_dir():
-        return {"uploaded": 0, "skipped": 0}
-
-    prefix = key_prefix.strip("/")
-    for file_path in sorted(local_dir.iterdir()):
-        if not file_path.is_file() or file_path.name.endswith(exclude_suffixes):
+    clean_prefix = prefix.strip("/")
+    for path in sorted(source_dir.iterdir()):
+        if not path.is_file():
             continue
-        size_bytes = file_path.stat().st_size
-        checksum = _file_sha256(file_path)
-        remote_key = f"{prefix}/{file_path.name}" if prefix else file_path.name
-        if _remote_matches(dest_s3, dest_bucket, remote_key, size_bytes, extra_tag=checksum):
+        raw = path.read_bytes()
+        plain_sha256 = _file_sha256(path)
+        remote_key = f"{clean_prefix}/{path.name}.enc"
+        if _encrypted_remote_matches(dest_s3, dest_bucket, remote_key, len(raw), plain_sha256):
             skipped += 1
             continue
-        with file_path.open("rb") as fh:
-            dest_s3.put_object(
-                Bucket=dest_bucket,
-                Key=remote_key,
-                Body=fh.read(),
-                Metadata={"source-checksum": checksum},
-            )
+        encrypted = encrypt_backup_bytes(raw, encryption_key, aad=remote_key)
+        dest_s3.put_object(
+            Bucket=dest_bucket,
+            Key=remote_key,
+            Body=encrypted,
+            ContentType="application/octet-stream",
+            Metadata={
+                "source-checksum": plain_sha256,
+                "source-size": str(len(raw)),
+                "encryption": "AES-256-GCM-AAD",
+            },
+        )
         uploaded += 1
     return {"uploaded": uploaded, "skipped": skipped}
 
@@ -92,33 +159,41 @@ def sync_media_buckets_to_offsite(
     dest_s3: Any,
     dest_bucket: str,
     source_buckets: list[str],
+    encryption_key: bytes,
 ) -> dict[str, int]:
-    """Incrementally copy SeaweedFS portfolio and private original media objects to offsite S3."""
+    if len(encryption_key) != 32:
+        raise RuntimeError("A valid 32-byte encryption_key is required before offsite media sync.")
     uploaded = 0
     skipped = 0
     for src_bucket in source_buckets:
         token: str | None = None
         while True:
-            list_kwargs: dict[str, Any] = {"Bucket": src_bucket, "MaxKeys": 1000}
+            list_kwargs: dict[str, Any] = {"Bucket": src_bucket}
             if token:
                 list_kwargs["ContinuationToken"] = token
             resp = src_s3.list_objects_v2(**list_kwargs)
             for item in resp.get("Contents") or []:
-                obj_key = str(item["Key"])
-                size_bytes = int(item.get("Size", 0))
-                src_etag = str(item.get("ETag", "")).strip('"')
-                dest_key = f"media/{src_bucket}/{obj_key}"
-                if _remote_matches(dest_s3, dest_bucket, dest_key, size_bytes, extra_tag=src_etag):
+                key = item["Key"]
+                obj = src_s3.get_object(Bucket=src_bucket, Key=key)
+                raw = obj["Body"].read()
+                plain_sha256 = hashlib.sha256(raw).hexdigest()
+                dest_key = f"media/{src_bucket}/{key}.enc"
+                if _encrypted_remote_matches(dest_s3, dest_bucket, dest_key, len(raw), plain_sha256):
                     skipped += 1
                     continue
-                obj = src_s3.get_object(Bucket=src_bucket, Key=obj_key)
-                raw = obj["Body"].read()
+                encrypted = encrypt_backup_bytes(raw, encryption_key, aad=dest_key)
                 dest_s3.put_object(
                     Bucket=dest_bucket,
                     Key=dest_key,
-                    Body=raw,
-                    ContentType=obj.get("ContentType", "application/octet-stream"),
-                    Metadata={"source-checksum": src_etag, "source-bucket": src_bucket},
+                    Body=encrypted,
+                    ContentType="application/octet-stream",
+                    Metadata={
+                        "source-checksum": plain_sha256,
+                        "source-size": str(len(raw)),
+                        "source-bucket": src_bucket,
+                        "source-content-type": str(obj.get("ContentType", "application/octet-stream")),
+                        "encryption": "AES-256-GCM-AAD",
+                    },
                 )
                 uploaded += 1
             if not resp.get("IsTruncated"):
@@ -130,11 +205,14 @@ def sync_media_buckets_to_offsite(
 
 
 def run_offsite_sync() -> dict[str, Any]:
-    """Execute one offsite replication cycle for DB dumps, PostgreSQL WAL segments, and SeaweedFS media."""
+    """Execute one encrypted offsite replication cycle for DB dumps, WAL segments, and media."""
     dest_bucket = os.environ.get("S3_BACKUP_BUCKET", "").strip()
     if not dest_bucket:
         print("[offsite-backup] S3_BACKUP_BUCKET not configured; skipping offsite upload.")
         return {"status": "skipped", "reason": "S3_BACKUP_BUCKET not configured"}
+
+    raw_enc_key = os.environ.get("BACKUP_ENCRYPTION_KEY", "").strip()
+    encryption_key = parse_backup_encryption_key(raw_enc_key)
 
     dest_access = os.environ.get("S3_BACKUP_ACCESS_KEY_ID", "").strip() or os.environ["S3_ACCESS_KEY_ID"]
     dest_secret = os.environ.get("S3_BACKUP_SECRET_ACCESS_KEY", "").strip() or os.environ["S3_SECRET_ACCESS_KEY"]
@@ -153,12 +231,14 @@ def run_offsite_sync() -> dict[str, Any]:
         dest_bucket,
         Path(os.environ.get("BACKUP_DIR", "/backups")),
         "postgres/dumps",
+        encryption_key,
     )
     wal_stats = sync_directory_to_offsite(
         dest_s3,
         dest_bucket,
         Path(os.environ.get("WAL_ARCHIVE_DIR", "/wal_archive")),
         "postgres/wal",
+        encryption_key,
     )
 
     media_stats = {"uploaded": 0, "skipped": 0}
@@ -178,10 +258,13 @@ def run_offsite_sync() -> dict[str, Any]:
             f"{os.environ.get('S3_BUCKET_PRIVATE_UPLOADS', 'mc-private-originals')}",
         )
         source_buckets = [b.strip() for b in raw_buckets.split(",") if b.strip()]
-        media_stats = sync_media_buckets_to_offsite(src_s3, dest_s3, dest_bucket, source_buckets)
+        media_stats = sync_media_buckets_to_offsite(
+            src_s3, dest_s3, dest_bucket, source_buckets, encryption_key
+        )
 
     summary = {
         "status": "completed",
+        "encryption": "AES-256-GCM-AAD",
         "dumps": dumps_stats,
         "wal": wal_stats,
         "media": media_stats,
@@ -190,5 +273,18 @@ def run_offsite_sync() -> dict[str, Any]:
     return summary
 
 
-if __name__ == "__main__":
+def main() -> None:
+    if len(sys.argv) >= 5 and sys.argv[1] == "decrypt":
+        enc_path = Path(sys.argv[2])
+        out_path = Path(sys.argv[3])
+        aad = sys.argv[4]
+        key = parse_backup_encryption_key(os.environ.get("BACKUP_ENCRYPTION_KEY", ""))
+        plaintext = decrypt_backup_bytes(enc_path.read_bytes(), key, aad=aad)
+        out_path.write_bytes(plaintext)
+        print(f"[offsite-backup] Decrypted {enc_path} -> {out_path} ({len(plaintext)} bytes)")
+        return
     run_offsite_sync()
+
+
+if __name__ == "__main__":
+    main()

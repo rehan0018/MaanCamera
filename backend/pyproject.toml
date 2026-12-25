@@ -38,6 +38,7 @@ dependencies = [
     "greenlet>=3.0.3",
     "prometheus-client>=0.21.0",
     "sentry-sdk>=2.19.0",
+    "cryptography>=44.0.0",
 ]
 
 [project.optional-dependencies]

@@ -21,7 +21,7 @@ from app.modules.bookings.models import Booking
 from app.modules.enquiries.models import Enquiry, EnquiryRecipient
 from app.modules.enquiries.service import EnquiryService
 from app.modules.identity.models import User
-from app.modules.professionals.models import ProfessionalProfile
+from app.modules.professionals.models import AvailabilityBlock, ProfessionalProfile
 from app.modules.quotations.models import Quotation
 from app.modules.quotations.schemas import QuotationCreateRequest, QuotationResponse, QuotationRevisionRequest
 
@@ -249,6 +249,32 @@ class QuotationService:
             raise BusinessRuleViolationException(
                 f"Cannot accept quotation when enquiry is '{enquiry.status}'."
             )
+
+        target_shoot_date = enquiry.shoot_date or date.today()
+        blocked_conflict = (
+            await db.execute(
+                select(AvailabilityBlock.id).where(
+                    AvailabilityBlock.professional_id == quotation.professional_id,
+                    AvailabilityBlock.blocked_date == target_shoot_date,
+                )
+            )
+        ).scalar_one_or_none()
+        if blocked_conflict:
+            raise ConflictException("Professional has blocked this shoot date on their calendar.")
+
+        if enquiry.shoot_date is not None:
+            async with system_rls_scope(db):
+                booked_conflict = (
+                    await db.execute(
+                        select(Booking.id).where(
+                            Booking.professional_id == quotation.professional_id,
+                            Booking.shoot_date == enquiry.shoot_date,
+                            Booking.booking_status.in_(("confirmed", "in_progress")),
+                        )
+                    )
+                ).scalar_one_or_none()
+            if booked_conflict:
+                raise ConflictException("Professional already has a confirmed booking on the requested shoot date.")
 
         quotation.status = "accepted"
         enquiry.status = "booked"

@@ -14,8 +14,8 @@ from app.modules.bookings.models import Booking
 from app.modules.enquiries.models import Enquiry, EnquiryRecipient
 from app.modules.identity.models import User
 from app.modules.payments.models import Payment, PaymentLedgerEntry
-from app.modules.platform.models import AuditLog
-from app.modules.professionals.models import Category, ProfessionalProfile
+from app.modules.platform.models import AuditLog, Conversation, ConversationParticipant, Message
+from app.modules.professionals.models import AvailabilityBlock, Category, ProfessionalProfile
 from app.modules.quotations.models import Quotation
 
 
@@ -149,12 +149,31 @@ async def test_postgres_live_rls_and_after_commit_isolation(session_factory):
         await admin_s.flush()
         pay_a_id = uuid.uuid4()
         pay_b_id = uuid.uuid4()
+        conv_a_id = uuid.uuid4()
+        conv_b_id = uuid.uuid4()
+        blocked_day = date.today() + timedelta(days=30)
+        confirmed_day = date.today() + timedelta(days=31)
         admin_s.add_all(
             [
                 Payment(id=pay_a_id, booking_id=bk_a_id, provider="mock", provider_order_id=f"ord_a_{bk_a_id.hex[:8]}", amount_minor=25000),
                 Payment(id=pay_b_id, booking_id=bk_b_id, provider="mock", provider_order_id=f"ord_b_{bk_b_id.hex[:8]}", amount_minor=50000),
                 PaymentLedgerEntry(booking_id=bk_a_id, payment_id=pay_a_id, entry_type="payment_captured", direction="credit", amount_minor=25000),
                 PaymentLedgerEntry(booking_id=bk_b_id, payment_id=pay_b_id, entry_type="payment_captured", direction="credit", amount_minor=50000),
+                AvailabilityBlock(professional_id=pro_id, blocked_date=blocked_day, reason="RLS test block"),
+                Booking(id=uuid.uuid4(), customer_id=cust_a_id, professional_id=pro_id, shoot_date=confirmed_day, location="Pune", agreed_amount_minor=50000, booking_status="confirmed"),
+                Conversation(id=conv_a_id, booking_id=bk_a_id),
+                Conversation(id=conv_b_id, booking_id=bk_b_id),
+            ]
+        )
+        await admin_s.flush()
+        admin_s.add_all(
+            [
+                ConversationParticipant(conversation_id=conv_a_id, user_id=cust_a_id, participant_role="customer"),
+                ConversationParticipant(conversation_id=conv_a_id, user_id=pro_user_id, participant_role="professional"),
+                ConversationParticipant(conversation_id=conv_b_id, user_id=cust_b_id, participant_role="customer"),
+                ConversationParticipant(conversation_id=conv_b_id, user_id=pro_user_id, participant_role="professional"),
+                Message(conversation_id=conv_a_id, sender_id=cust_a_id, message_type="text", content="Secret Msg A"),
+                Message(conversation_id=conv_b_id, sender_id=cust_b_id, message_type="text", content="Secret Msg B"),
             ]
         )
         await admin_s.commit()
@@ -166,15 +185,20 @@ async def test_postgres_live_rls_and_after_commit_isolation(session_factory):
         assert list((await anon_s.execute(select(Payment))).scalars().all()) == []
         assert list((await anon_s.execute(select(PaymentLedgerEntry))).scalars().all()) == []
         assert list((await anon_s.execute(select(Quotation))).scalars().all()) == []
+        assert list((await anon_s.execute(select(Conversation))).scalars().all()) == []
+        assert list((await anon_s.execute(select(ConversationParticipant))).scalars().all()) == []
+        assert list((await anon_s.execute(select(Message))).scalars().all()) == []
 
     # Customer A context sees ONLY Customer A rows before AND after a mid-request commit()
     async with session_factory() as cust_a_s:
         await apply_rls_context(cust_a_s, user_id=str(cust_a_id), role="customer")
 
         bks_before = list((await cust_a_s.execute(select(Booking))).scalars().all())
-        assert [b.id for b in bks_before] == [bk_a_id]
+        assert {b.id for b in bks_before if b.booking_status == "pending_payment"} == {bk_a_id}
         ledger_before = list((await cust_a_s.execute(select(PaymentLedgerEntry))).scalars().all())
         assert [entry.booking_id for entry in ledger_before] == [bk_a_id]
+        convs_before = list((await cust_a_s.execute(select(Conversation))).scalars().all())
+        assert [c.id for c in convs_before] == [conv_a_id]
 
         # Mid-request commit starts a fresh Postgres transaction; after_begin must preserve Customer A GUC
         await cust_a_s.commit()
@@ -184,12 +208,56 @@ async def test_postgres_live_rls_and_after_commit_isolation(session_factory):
         pays_after = list((await cust_a_s.execute(select(Payment))).scalars().all())
         ledger_after = list((await cust_a_s.execute(select(PaymentLedgerEntry))).scalars().all())
         quots_after = list((await cust_a_s.execute(select(Quotation))).scalars().all())
+        convs_after = list((await cust_a_s.execute(select(Conversation))).scalars().all())
+        msgs_after = list((await cust_a_s.execute(select(Message))).scalars().all())
 
-        assert [b.id for b in bks_after] == [bk_a_id]
+        assert {b.id for b in bks_after if b.booking_status == "pending_payment"} == {bk_a_id}
         assert [e.id for e in enqs_after] == [enq_a_id]
         assert [p.booking_id for p in pays_after] == [bk_a_id]
         assert [entry.booking_id for entry in ledger_after] == [bk_a_id]
         assert [q.id for q in quots_after] == [quot_a_id]
+        assert [c.id for c in convs_after] == [conv_a_id]
+        assert [m.content for m in msgs_after] == ["Secret Msg A"]
+
+        # Public SECURITY DEFINER availability helpers expose blocked + confirmed dates without leaking booking rows
+        busy_dates = set(
+            (
+                await cust_a_s.execute(
+                    text("SELECT busy_date FROM public.get_professional_busy_dates(:pid)"),
+                    {"pid": pro_id},
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert blocked_day in busy_dates
+        assert confirmed_day in busy_dates
+        busy_pros_block = set(
+            (
+                await cust_a_s.execute(
+                    text("SELECT professional_id FROM public.get_busy_professional_ids(:d)"),
+                    {"d": blocked_day},
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert pro_id in busy_pros_block
+
+    # Customer B cannot inject a Message into Customer A's conversation under RLS WITH CHECK
+    async with session_factory() as cust_b_s:
+        await apply_rls_context(cust_b_s, user_id=str(cust_b_id), role="customer")
+        with pytest.raises(DBAPIError):
+            cust_b_s.add(
+                Message(
+                    conversation_id=conv_a_id,
+                    sender_id=cust_b_id,
+                    message_type="text",
+                    content="Unauthorized cross-tenant injection",
+                )
+            )
+            await cust_b_s.flush()
+        await cust_b_s.rollback()
 
     # Append-only DB protection on payment_ledger_entries & audit_logs (BE-014)
     async with session_factory() as append_s:

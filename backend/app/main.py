@@ -28,6 +28,7 @@ from app.modules.ai.router import router as ai_router
 from app.modules.bookings.router import router as bookings_router
 from app.modules.enquiries.router import router as enquiries_router
 from app.modules.identity.router import router as identity_router
+from app.modules.messaging.router import router as messaging_router
 from app.modules.payments.router import router as payments_router
 from app.modules.portfolios.router import router as portfolios_router
 from app.modules.professionals.router import router as professionals_router
@@ -293,3 +294,4 @@ app.include_router(payments_router, prefix="/api/v1")
 app.include_router(reviews_router, prefix="/api/v1")
 app.include_router(admin_router, prefix="/api/v1")
 app.include_router(ai_router, prefix="/api/v1")
+app.include_router(messaging_router, prefix="/api/v1")

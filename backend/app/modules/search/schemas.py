@@ -15,6 +15,9 @@ class SearchFilterParams(BaseModel):
     budget_min_paise: int | None = None
     budget_max_paise: int | None = None
     style: str | None = None
+    latitude: float | None = Field(None, ge=-90.0, le=90.0)
+    longitude: float | None = Field(None, ge=-180.0, le=180.0)
+    radius_km: float | None = Field(None, gt=0.0, le=2000.0)
     verified_only: bool = False
     page: int = Field(1, ge=1)
     limit: int = Field(20, ge=1, le=100)
@@ -34,6 +37,7 @@ class SearchCandidateResult(BaseModel):
     total_reviews: int
     starting_price_minor: int | None = 0
     verification_status: str
+    distance_km: float | None = None
     match_score: float | None = None
     match_explanation: str | None = None
 

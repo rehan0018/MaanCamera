@@ -137,6 +137,57 @@ class BookingService:
         return booking
 
     @staticmethod
+    async def deliver_booking(
+        db: AsyncSession, booking_id: uuid.UUID, current_user: User
+    ) -> Booking:
+        """Mark deliverables as handed over by the professional prior to customer acceptance."""
+        stmt = select(Booking).where(Booking.id == booking_id).with_for_update()
+        booking = (await db.execute(stmt)).scalar_one_or_none()
+        if not booking:
+            raise NotFoundException("Booking", booking_id)
+
+        actor = await _resolve_booking_actor(db, booking, current_user)
+        if actor not in {"professional", "admin"}:
+            raise ForbiddenException("Only the assigned professional or admin may mark deliverables as delivered.")
+
+        if booking.booking_status not in ("confirmed", "in_progress"):
+            raise BusinessRuleViolationException(
+                f"Deliverables can only be submitted for confirmed or in-progress bookings (current: '{booking.booking_status}')."
+            )
+
+        await BookingService._check_payment_preconditions(db, booking, require_full=False)
+
+        if booking.booking_status == "confirmed":
+            booking.booking_status = "in_progress"
+        booking.completion_status = "delivered"
+
+        db.add(
+            AuditLog(
+                actor_user_id=current_user.id,
+                action="booking_delivered",
+                resource_type="booking",
+                resource_id=booking.id,
+                metadata_payload={"actor": actor, "completion_status": "delivered"},
+            )
+        )
+        await db.flush()
+        cust = await db.get(User, booking.customer_id)
+        if cust and cust.email:
+            cust_email = cust.email
+
+            async def _notify_deliver() -> None:
+                with contextlib.suppress(Exception):
+                    await send_email_notification(
+                        recipient=cust_email,
+                        subject="MaanCamera Deliverables Submitted",
+                        body="Your professional has marked shoot deliverables ready. Please review and accept completion.",
+                        event_type="booking_delivered",
+                    )
+
+            register_after_commit(db, _notify_deliver)
+        return booking
+
+    @staticmethod
     async def complete_booking(
         db: AsyncSession, booking_id: uuid.UUID, current_user: User
     ) -> Booking:
