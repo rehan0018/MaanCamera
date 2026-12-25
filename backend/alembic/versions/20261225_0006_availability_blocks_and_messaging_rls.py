@@ -202,10 +202,49 @@ def upgrade() -> None:
     op.execute("ALTER TABLE availability_blocks FORCE ROW LEVEL SECURITY")
     op.execute(
         """
-        CREATE POLICY availability_blocks_public_read_owner_write ON availability_blocks
-        FOR ALL
+        CREATE POLICY availability_blocks_public_select ON availability_blocks
+        FOR SELECT
         USING (true)
+        """
+    )
+    op.execute(
+        """
+        CREATE POLICY availability_blocks_owner_insert ON availability_blocks
+        FOR INSERT
         WITH CHECK (
+            current_setting('app.current_user_role', true) IN ('admin', 'system')
+            OR professional_id IN (
+                SELECT pp.id FROM professional_profiles pp
+                WHERE pp.owner_user_id::text = NULLIF(current_setting('app.current_user_id', true), '')
+            )
+        )
+        """
+    )
+    op.execute(
+        """
+        CREATE POLICY availability_blocks_owner_update ON availability_blocks
+        FOR UPDATE
+        USING (
+            current_setting('app.current_user_role', true) IN ('admin', 'system')
+            OR professional_id IN (
+                SELECT pp.id FROM professional_profiles pp
+                WHERE pp.owner_user_id::text = NULLIF(current_setting('app.current_user_id', true), '')
+            )
+        )
+        WITH CHECK (
+            current_setting('app.current_user_role', true) IN ('admin', 'system')
+            OR professional_id IN (
+                SELECT pp.id FROM professional_profiles pp
+                WHERE pp.owner_user_id::text = NULLIF(current_setting('app.current_user_id', true), '')
+            )
+        )
+        """
+    )
+    op.execute(
+        """
+        CREATE POLICY availability_blocks_owner_delete ON availability_blocks
+        FOR DELETE
+        USING (
             current_setting('app.current_user_role', true) IN ('admin', 'system')
             OR professional_id IN (
                 SELECT pp.id FROM professional_profiles pp
@@ -316,7 +355,8 @@ def upgrade() -> None:
     op.execute("ALTER TABLE messages FORCE ROW LEVEL SECURITY")
     op.execute(
         """
-        CREATE POLICY messages_participant_isolation ON messages
+        CREATE POLICY messages_select_participant ON messages
+        FOR SELECT
         USING (
             current_setting('app.current_user_role', true) IN ('admin', 'system')
             OR public.is_conversation_participant(
@@ -324,6 +364,12 @@ def upgrade() -> None:
                 NULLIF(current_setting('app.current_user_id', true), '')
             )
         )
+        """
+    )
+    op.execute(
+        """
+        CREATE POLICY messages_insert_sender ON messages
+        FOR INSERT
         WITH CHECK (
             current_setting('app.current_user_role', true) IN ('admin', 'system')
             OR (
@@ -336,12 +382,44 @@ def upgrade() -> None:
         )
         """
     )
+    op.execute(
+        """
+        CREATE POLICY messages_update_participant ON messages
+        FOR UPDATE
+        USING (
+            current_setting('app.current_user_role', true) IN ('admin', 'system')
+            OR public.is_conversation_participant(
+                conversation_id,
+                NULLIF(current_setting('app.current_user_id', true), '')
+            )
+        )
+        WITH CHECK (
+            current_setting('app.current_user_role', true) IN ('admin', 'system')
+            OR public.is_conversation_participant(
+                conversation_id,
+                NULLIF(current_setting('app.current_user_id', true), '')
+            )
+        )
+        """
+    )
+    op.execute(
+        """
+        CREATE POLICY messages_delete_admin ON messages
+        FOR DELETE
+        USING (
+            current_setting('app.current_user_role', true) IN ('admin', 'system')
+        )
+        """
+    )
 
 
 def downgrade() -> None:
     bind = op.get_bind()
     if bind.dialect.name == "postgresql":
-        op.execute("DROP POLICY IF EXISTS messages_participant_isolation ON messages")
+        op.execute("DROP POLICY IF EXISTS messages_delete_admin ON messages")
+        op.execute("DROP POLICY IF EXISTS messages_update_participant ON messages")
+        op.execute("DROP POLICY IF EXISTS messages_insert_sender ON messages")
+        op.execute("DROP POLICY IF EXISTS messages_select_participant ON messages")
         op.execute("ALTER TABLE messages NO FORCE ROW LEVEL SECURITY")
         op.execute("ALTER TABLE messages DISABLE ROW LEVEL SECURITY")
 
@@ -355,9 +433,10 @@ def downgrade() -> None:
         op.execute("ALTER TABLE conversations NO FORCE ROW LEVEL SECURITY")
         op.execute("ALTER TABLE conversations DISABLE ROW LEVEL SECURITY")
 
-        op.execute(
-            "DROP POLICY IF EXISTS availability_blocks_public_read_owner_write ON availability_blocks"
-        )
+        op.execute("DROP POLICY IF EXISTS availability_blocks_owner_delete ON availability_blocks")
+        op.execute("DROP POLICY IF EXISTS availability_blocks_owner_update ON availability_blocks")
+        op.execute("DROP POLICY IF EXISTS availability_blocks_owner_insert ON availability_blocks")
+        op.execute("DROP POLICY IF EXISTS availability_blocks_public_select ON availability_blocks")
         op.execute("ALTER TABLE availability_blocks NO FORCE ROW LEVEL SECURITY")
         op.execute("ALTER TABLE availability_blocks DISABLE ROW LEVEL SECURITY")
 

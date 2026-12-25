@@ -151,6 +151,7 @@ async def test_postgres_live_rls_and_after_commit_isolation(session_factory):
         pay_b_id = uuid.uuid4()
         conv_a_id = uuid.uuid4()
         conv_b_id = uuid.uuid4()
+        msg_a_id = uuid.uuid4()
         blocked_day = date.today() + timedelta(days=30)
         confirmed_day = date.today() + timedelta(days=31)
         admin_s.add_all(
@@ -172,7 +173,7 @@ async def test_postgres_live_rls_and_after_commit_isolation(session_factory):
                 ConversationParticipant(conversation_id=conv_a_id, user_id=pro_user_id, participant_role="professional"),
                 ConversationParticipant(conversation_id=conv_b_id, user_id=cust_b_id, participant_role="customer"),
                 ConversationParticipant(conversation_id=conv_b_id, user_id=pro_user_id, participant_role="professional"),
-                Message(conversation_id=conv_a_id, sender_id=cust_a_id, message_type="text", content="Secret Msg A"),
+                Message(id=msg_a_id, conversation_id=conv_a_id, sender_id=cust_a_id, message_type="text", content="Secret Msg A"),
                 Message(conversation_id=conv_b_id, sender_id=cust_b_id, message_type="text", content="Secret Msg B"),
             ]
         )
@@ -245,8 +246,16 @@ async def test_postgres_live_rls_and_after_commit_isolation(session_factory):
         assert pro_id in busy_pros_block
 
     # Customer B cannot inject a Message into Customer A's conversation under RLS WITH CHECK
+    # nor modify Customer A's messages
     async with session_factory() as cust_b_s:
         await apply_rls_context(cust_b_s, user_id=str(cust_b_id), role="customer")
+        upd_other = await cust_b_s.execute(
+            text("UPDATE messages SET read_at = NOW() WHERE id = :mid"),
+            {"mid": msg_a_id},
+        )
+        assert upd_other.rowcount == 0
+        await cust_b_s.rollback()
+
         with pytest.raises(DBAPIError):
             cust_b_s.add(
                 Message(
@@ -258,6 +267,16 @@ async def test_postgres_live_rls_and_after_commit_isolation(session_factory):
             )
             await cust_b_s.flush()
         await cust_b_s.rollback()
+
+    # Recipient professional CAN mark incoming message in Conversation A as read under RLS UPDATE policy
+    async with session_factory() as pro_read_s:
+        await apply_rls_context(pro_read_s, user_id=str(pro_user_id), role="professional")
+        upd_ok = await pro_read_s.execute(
+            text("UPDATE messages SET read_at = NOW() WHERE id = :mid"),
+            {"mid": msg_a_id},
+        )
+        assert upd_ok.rowcount == 1
+        await pro_read_s.commit()
 
     # Append-only DB protection on payment_ledger_entries & audit_logs (BE-014)
     async with session_factory() as append_s:
