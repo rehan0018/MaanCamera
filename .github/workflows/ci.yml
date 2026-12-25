@@ -316,7 +316,7 @@ jobs:
           APP_DOMAIN: example.com
           PAYMENT_PROVIDER: bank_transfer
           ALERT_SLACK_WEBHOOK_URL: https://alerts.example.invalid/slack-ci-dummy
-          BACKUP_ENCRYPTION_KEY: 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+          BACKUP_ENCRYPTION_KEY: "1111111111111111111111111111111111111111111111111111111111111111"
         run: |
           docker compose -f docker-compose.prod.yml config -q
           docker compose -f docker-compose.prod.yml --profile monitoring config -q
@@ -409,7 +409,7 @@ jobs:
           CADDY_SITE_ADDRESS: ":80"
           PAYMENT_PROVIDER: bank_transfer
           ALERT_SLACK_WEBHOOK_URL: https://alerts.example.invalid/slack-ci-dummy
-          BACKUP_ENCRYPTION_KEY: 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+          BACKUP_ENCRYPTION_KEY: "1111111111111111111111111111111111111111111111111111111111111111"
         run: |
           set -euo pipefail
           last_cmd="init"
@@ -457,49 +457,49 @@ jobs:
           test "$priv_code" = "403"
           docker compose -f docker-compose.prod.yml exec -T backend curl -fsS http://127.0.0.1:8000/metrics | grep -q "maancamera_up 1"
           docker compose -f docker-compose.prod.yml run --rm --no-deps -T -e S3_BACKUP_BUCKET=ci-offsite-backups -e S3_BACKUP_ENDPOINT_URL=http://seaweedfs:8333 -e BACKUP_ENCRYPTION_KEY="" --entrypoint python offsite_backup -c "import sys; sys.path.insert(0, '/scripts'); from offsite_backup import run_offsite_sync; run_offsite_sync()" >/dev/null 2>&1 && { echo "::error::offsite_backup must fail closed without BACKUP_ENCRYPTION_KEY"; exit 1; } || true
-          docker compose -f docker-compose.prod.yml run --rm --no-deps -T -e S3_BACKUP_BUCKET=ci-offsite-backups -e S3_BACKUP_ENDPOINT_URL=http://seaweedfs:8333 --entrypoint python offsite_backup -c '
-import hashlib, os, subprocess, sys, tempfile
-sys.path.insert(0, "/scripts")
-from pathlib import Path
-from botocore.exceptions import ClientError
-from offsite_backup import _build_s3_client, parse_backup_encryption_key, run_offsite_sync, sync_directory_to_offsite
+          docker compose -f docker-compose.prod.yml run --rm --no-deps -T -e S3_BACKUP_BUCKET=ci-offsite-backups -e S3_BACKUP_ENDPOINT_URL=http://seaweedfs:8333 --entrypoint python offsite_backup - <<'PYEOF'
+          import hashlib, os, subprocess, sys, tempfile
+          sys.path.insert(0, "/scripts")
+          from pathlib import Path
+          from botocore.exceptions import ClientError
+          from offsite_backup import _build_s3_client, parse_backup_encryption_key, run_offsite_sync, sync_directory_to_offsite
 
-raw = b"MaanCamera CI offsite backup plaintext payload 2026"
-key = parse_backup_encryption_key(os.environ["BACKUP_ENCRYPTION_KEY"])
-bucket = os.environ["S3_BACKUP_BUCKET"]
-s3 = _build_s3_client(
-    endpoint_url=os.environ["S3_BACKUP_ENDPOINT_URL"],
-    access_key=os.environ["S3_ACCESS_KEY_ID"],
-    secret_key=os.environ["S3_SECRET_ACCESS_KEY"],
-    region=os.environ.get("S3_BACKUP_REGION", "ap-south-1"),
-)
-try:
-    s3.create_bucket(Bucket=bucket)
-except ClientError as exc:
-    code = exc.response.get("Error", {}).get("Code", "")
-    if code not in ("BucketAlreadyOwnedByYou", "BucketAlreadyExists"):
-        raise
-with tempfile.TemporaryDirectory() as tmp:
-    src_dir = Path(tmp) / "dumps"
-    src_dir.mkdir()
-    (src_dir / "ci_probe.sql.gz").write_bytes(raw)
-    res = sync_directory_to_offsite(s3, bucket, src_dir, "postgres/ci-probe", key)
-    assert res["uploaded"] == 1, res
-    enc_obj = s3.get_object(Bucket=bucket, Key="postgres/ci-probe/ci_probe.sql.gz.enc")
-    ciphertext = enc_obj["Body"].read()
-    assert ciphertext.startswith(b"MCENC1"), ciphertext[:12]
-    assert raw not in ciphertext
-    enc_path = Path(tmp) / "downloaded.enc"
-    out_path = Path(tmp) / "decrypted.sql.gz"
-    enc_path.write_bytes(ciphertext)
-    subprocess.run(
-        [sys.executable, "/scripts/offsite_backup.py", "decrypt", str(enc_path), str(out_path), "postgres/ci-probe/ci_probe.sql.gz.enc"],
-        check=True,
-    )
-    assert hashlib.sha256(out_path.read_bytes()).hexdigest() == hashlib.sha256(raw).hexdigest()
-summary = run_offsite_sync()
-assert summary["status"] == "completed" and summary["encryption"] == "AES-256-GCM-AAD", summary
-'
+          raw = b"MaanCamera CI offsite backup plaintext payload 2026"
+          key = parse_backup_encryption_key(os.environ["BACKUP_ENCRYPTION_KEY"])
+          bucket = os.environ["S3_BACKUP_BUCKET"]
+          s3 = _build_s3_client(
+              endpoint_url=os.environ["S3_BACKUP_ENDPOINT_URL"],
+              access_key=os.environ["S3_ACCESS_KEY_ID"],
+              secret_key=os.environ["S3_SECRET_ACCESS_KEY"],
+              region=os.environ.get("S3_BACKUP_REGION", "ap-south-1"),
+          )
+          try:
+              s3.create_bucket(Bucket=bucket)
+          except ClientError as exc:
+              code = exc.response.get("Error", {}).get("Code", "")
+              if code not in ("BucketAlreadyOwnedByYou", "BucketAlreadyExists"):
+                  raise
+          with tempfile.TemporaryDirectory() as tmp:
+              src_dir = Path(tmp) / "dumps"
+              src_dir.mkdir()
+              (src_dir / "ci_probe.sql.gz").write_bytes(raw)
+              res = sync_directory_to_offsite(s3, bucket, src_dir, "postgres/ci-probe", key)
+              assert res["uploaded"] == 1, res
+              enc_obj = s3.get_object(Bucket=bucket, Key="postgres/ci-probe/ci_probe.sql.gz.enc")
+              ciphertext = enc_obj["Body"].read()
+              assert ciphertext.startswith(b"MCENC1"), ciphertext[:12]
+              assert raw not in ciphertext
+              enc_path = Path(tmp) / "downloaded.enc"
+              out_path = Path(tmp) / "decrypted.sql.gz"
+              enc_path.write_bytes(ciphertext)
+              subprocess.run(
+                  [sys.executable, "/scripts/offsite_backup.py", "decrypt", str(enc_path), str(out_path), "postgres/ci-probe/ci_probe.sql.gz.enc"],
+                  check=True,
+              )
+              assert hashlib.sha256(out_path.read_bytes()).hexdigest() == hashlib.sha256(raw).hexdigest()
+          summary = run_offsite_sync()
+          assert summary["status"] == "completed" and summary["encryption"] == "AES-256-GCM-AAD", summary
+          PYEOF
           docker compose -f docker-compose.prod.yml run --rm --no-deps -T --entrypoint python offsite_backup /scripts/offsite_backup.py
 
   security-secrets-scan:
