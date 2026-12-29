@@ -542,7 +542,7 @@ async def test_messaging_isolation_and_admin_console_user_suspension(
     pro_convs_after = await client.get("/conversations")
     assert pro_convs_after.json()["data"][0]["unread_count"] == 0
 
-    # Bystander cannot open or access conversation or messages (403)
+    # Bystander cannot open or access conversation or messages (403 app check / 404 under Postgres RLS)
     by_headers = await _login(client, "bystander@example.com", "StrongPass@2026!")
     assert (
         await client.post(
@@ -550,15 +550,15 @@ async def test_messaging_isolation_and_admin_console_user_suspension(
             json={"enquiry_id": enquiry_id, "professional_id": str(prof.id)},
             headers=by_headers,
         )
-    ).status_code == 403
-    assert (await client.get(f"/conversations/{conv_id}/messages")).status_code == 403
+    ).status_code in (403, 404)
+    assert (await client.get(f"/conversations/{conv_id}/messages")).status_code in (403, 404)
     assert (
         await client.post(
             f"/conversations/{conv_id}/messages",
             json={"message_type": "text", "content": "Unauthorized"},
             headers=by_headers,
         )
-    ).status_code == 403
+    ).status_code in (403, 404)
 
     # Admin console endpoints: disputes, bookings, users, and immediate session revocation on suspend
     admin_headers = await _login(client, "admin@example.com", "AdminPass@2026!")
