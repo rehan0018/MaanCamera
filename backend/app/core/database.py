@@ -51,13 +51,22 @@ class TimestampMixin:
     )
 
 
-# Asynchronous database engine
+# Asynchronous database engine with bounded pool and server-side query timeouts
+_engine_connect_args: dict[str, Any] = {}
+if settings.DATABASE_URL.startswith("postgresql+asyncpg"):
+    _engine_connect_args["server_settings"] = {
+        "statement_timeout": str(settings.DB_STATEMENT_TIMEOUT_MS),
+        "idle_in_transaction_session_timeout": str(settings.DB_IDLE_IN_TRANSACTION_TIMEOUT_MS),
+        "lock_timeout": str(settings.DB_LOCK_TIMEOUT_MS),
+    }
+
 engine = create_async_engine(
     settings.DATABASE_URL,
     echo=settings.DEBUG,
     pool_pre_ping=True,
-    pool_size=10,
-    max_overflow=20,
+    pool_size=settings.DB_POOL_SIZE,
+    max_overflow=settings.DB_MAX_OVERFLOW,
+    connect_args=_engine_connect_args,
 )
 
 # Async session factory

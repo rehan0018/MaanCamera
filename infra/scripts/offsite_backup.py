@@ -207,7 +207,15 @@ def sync_media_buckets_to_offsite(
 def run_offsite_sync() -> dict[str, Any]:
     """Execute one encrypted offsite replication cycle for DB dumps, WAL segments, and media."""
     dest_bucket = os.environ.get("S3_BACKUP_BUCKET", "").strip()
+    env_name = os.environ.get("ENVIRONMENT", "").strip().lower()
+    require_offsite = env_name in ("staging", "production") or (
+        os.environ.get("BACKUP_REQUIRE_OFFSITE", "").strip().lower() in ("1", "true", "yes")
+    )
     if not dest_bucket:
+        if require_offsite:
+            raise ValueError(
+                "S3_BACKUP_BUCKET is required for offsite backups in staging/production."
+            )
         print("[offsite-backup] S3_BACKUP_BUCKET not configured; skipping offsite upload.")
         return {"status": "skipped", "reason": "S3_BACKUP_BUCKET not configured"}
 

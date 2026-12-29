@@ -5,8 +5,11 @@ from typing import Any
 
 import aioboto3
 import boto3
+from botocore.config import Config
 
 from app.core.config import settings
+
+_S3_CLIENT_CONFIG = Config(connect_timeout=2, read_timeout=5, retries={"max_attempts": 2})
 
 
 class StorageService:
@@ -28,6 +31,7 @@ class StorageService:
             aws_access_key_id=self.access_key,
             aws_secret_access_key=self.secret_key,
             region_name=settings.S3_REGION,
+            config=_S3_CLIENT_CONFIG,
         )
 
     def _get_public_client(self):
@@ -38,6 +42,7 @@ class StorageService:
             aws_access_key_id=self.access_key,
             aws_secret_access_key=self.secret_key,
             region_name=settings.S3_REGION,
+            config=_S3_CLIENT_CONFIG,
         )
 
     def get_sync_client(self):
@@ -48,6 +53,7 @@ class StorageService:
             aws_access_key_id=self.access_key,
             aws_secret_access_key=self.secret_key,
             region_name=settings.S3_REGION,
+            config=_S3_CLIENT_CONFIG,
         )
 
     async def generate_presigned_upload_url(

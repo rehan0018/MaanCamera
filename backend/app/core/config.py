@@ -65,6 +65,11 @@ class Settings(BaseSettings):
     APP_DB_PASSWORD: str = "maancamera_app_dev_password"
     DATABASE_URL: str = "postgresql+asyncpg://maancamera:maancamera_local_dev_password@localhost:5432/maancamera_db"
     SYNC_DATABASE_URL: str = "postgresql://maancamera:maancamera_local_dev_password@localhost:5432/maancamera_db"
+    DB_POOL_SIZE: int = 10
+    DB_MAX_OVERFLOW: int = 10
+    DB_STATEMENT_TIMEOUT_MS: int = 10000
+    DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: int = 15000
+    DB_LOCK_TIMEOUT_MS: int = 5000
 
     # Notifications / Email & OTP (optional SMTP host; falls back to safe non-secret dev sink)
     SMTP_HOST: str = ""

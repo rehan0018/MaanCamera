@@ -82,6 +82,70 @@ def test_offsite_backup_encryption_and_fail_closed(tmp_path: Path, monkeypatch):
     with pytest.raises(ValueError, match="BACKUP_ENCRYPTION_KEY is required"):
         mod.run_offsite_sync()
 
+    # Sync must fail closed in staging/production when S3_BACKUP_BUCKET is empty
+    monkeypatch.setenv("S3_BACKUP_BUCKET", "")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    with pytest.raises(ValueError, match="S3_BACKUP_BUCKET is required"):
+        mod.run_offsite_sync()
+
+    # Development skips gracefully when S3_BACKUP_BUCKET is unset
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    assert mod.run_offsite_sync()["status"] == "skipped"
+
+
+def test_deploy_with_rollback_script_guards_and_auto_rollback(tmp_path: Path):
+    script_path = REPO_ROOT / "infra" / "scripts" / "deploy_with_rollback.sh"
+    src = script_path.read_text(encoding="utf-8")
+    assert "Immutable commit IMAGE_TAG is required" in src
+    assert "Rolling back services from" in src
+    assert "wait_for_ready" in src
+
+    bash_bin = shutil.which("bash")
+    if os.name == "posix" and bash_bin:
+        state_file = tmp_path / "active_tag"
+        state_file.write_text("sha-prev-good\n", encoding="utf-8")
+        calls_log = tmp_path / "compose_calls.log"
+        stub_compose = tmp_path / "stub_compose.sh"
+        stub_compose.write_text(
+            f'#!/usr/bin/env bash\necho "${{IMAGE_TAG:-}}:$*" >> "{calls_log}"\n',
+            encoding="utf-8",
+        )
+        stub_compose.chmod(0o755)
+        stub_curl = tmp_path / "stub_curl.sh"
+        stub_curl.write_text(
+            "#!/usr/bin/env bash\nif [ \"${CURRENT_STATE:-bad}\" = \"good\" ]; then echo '{\"status\":\"ready\"}'; exit 0; fi\nexit 1\n",
+            encoding="utf-8",
+        )
+        stub_curl.chmod(0o755)
+
+        bad_tag_res = subprocess.run(
+            [bash_bin, str(script_path), "latest"],
+            capture_output=True,
+            text=True,
+        )
+        assert bad_tag_res.returncode != 0
+
+        env = {
+            **os.environ,
+            "STATE_FILE": str(state_file),
+            "DOCKER_COMPOSE_BIN": str(stub_compose),
+            "CURL_BIN": str(stub_curl),
+            "RUN_PRE_BACKUP": "false",
+            "HEALTH_RETRIES": "1",
+            "HEALTH_INTERVAL_SEC": "0",
+            "CURRENT_STATE": "bad",
+        }
+        rb_res = subprocess.run(
+            [bash_bin, str(script_path), "sha-new-bad"],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert rb_res.returncode != 0
+        assert state_file.read_text(encoding="utf-8").strip() == "sha-prev-good"
+        logged = calls_log.read_text(encoding="utf-8")
+        assert "sha-prev-good:-f docker-compose.prod.yml up -d --no-deps backend" in logged
+
 
 def test_alertmanager_script_fail_closed_and_receivers(tmp_path: Path):
     script_path = REPO_ROOT / "infra" / "scripts" / "alertmanager-start.sh"

@@ -312,3 +312,17 @@ async def test_postgres_live_rls_and_after_commit_isolation(session_factory):
             )
             await pro_s.flush()
         await pro_s.rollback()
+
+    # Non-owner runtime role enforces statement, idle-in-transaction, and lock timeouts (R-10)
+    async with session_factory() as timeout_s:
+        stmt_to = (await timeout_s.execute(text("SHOW statement_timeout"))).scalar_one()
+        idle_to = (await timeout_s.execute(text("SHOW idle_in_transaction_session_timeout"))).scalar_one()
+        lock_to = (await timeout_s.execute(text("SHOW lock_timeout"))).scalar_one()
+        assert stmt_to == "10s"
+        assert idle_to == "15s"
+        assert lock_to == "5s"
+
+        await timeout_s.execute(text("SET LOCAL statement_timeout = '50ms'"))
+        with pytest.raises(DBAPIError):
+            await timeout_s.execute(text("SELECT pg_sleep(0.3)"))
+        await timeout_s.rollback()

@@ -67,7 +67,7 @@ warn_return_any = false
 warn_unused_configs = true
 
 [[tool.mypy.overrides]]
-module = ["celery", "celery.*", "aioboto3", "boto3", "slowapi", "slowapi.*", "pgvector", "pgvector.*"]
+module = ["celery", "celery.*", "aioboto3", "boto3", "botocore", "botocore.*", "slowapi", "slowapi.*", "pgvector", "pgvector.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

@@ -273,8 +273,13 @@ class PortfolioService:
         await db.flush()
         await db.delete(project)
         await db.flush()
-        for asset_id, storage_key, visibility in assets_to_delete:
-            await _delete_asset_storage(asset_id, storage_key, visibility)
+        if assets_to_delete:
+
+            async def _cleanup_project_storage() -> None:
+                for item_id, item_key, item_vis in assets_to_delete:
+                    await _delete_asset_storage(item_id, item_key, item_vis)
+
+            register_after_commit(db, _cleanup_project_storage)
         return True
 
     @staticmethod
@@ -302,7 +307,11 @@ class PortfolioService:
 
         await db.delete(asset)
         await db.flush()
-        await _delete_asset_storage(asset_id, storage_key, visibility)
+
+        async def _cleanup_single_storage() -> None:
+            await _delete_asset_storage(asset_id, storage_key, visibility)
+
+        register_after_commit(db, _cleanup_single_storage)
         return True
 
     @staticmethod

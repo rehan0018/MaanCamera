@@ -12,9 +12,11 @@ services:
         chown postgres:postgres /wal_archive &&
         chmod 0755 /wal_archive &&
         exec docker-entrypoint.sh postgres
+        -c max_connections=200
         -c wal_level=replica
         -c archive_mode=on
         -c archive_timeout=300
+        -c log_lock_waits=on
         -c "archive_command=test ! -f /wal_archive/%f && cp %p /wal_archive/%f && chmod 0644 /wal_archive/%f"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
@@ -139,6 +141,7 @@ services:
       - maancamera_internal
 
   migrate:
+    image: ${MAANCAMERA_IMAGE_REGISTRY:-ghcr.io/rehan0018}/maancamera-backend:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -167,6 +170,11 @@ services:
       - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY is required}
       - DATABASE_URL=postgresql+asyncpg://${APP_DB_USER:-maancamera_app}:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       - SYNC_DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      - DB_POOL_SIZE=${DB_POOL_SIZE:-10}
+      - DB_MAX_OVERFLOW=${DB_MAX_OVERFLOW:-10}
+      - DB_STATEMENT_TIMEOUT_MS=${DB_STATEMENT_TIMEOUT_MS:-10000}
+      - DB_IDLE_IN_TRANSACTION_TIMEOUT_MS=${DB_IDLE_IN_TRANSACTION_TIMEOUT_MS:-15000}
+      - DB_LOCK_TIMEOUT_MS=${DB_LOCK_TIMEOUT_MS:-5000}
     depends_on:
       postgres:
         condition: service_healthy
@@ -179,6 +187,7 @@ services:
       - maancamera_internal
 
   backend:
+    image: ${MAANCAMERA_IMAGE_REGISTRY:-ghcr.io/rehan0018}/maancamera-backend:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -216,6 +225,11 @@ services:
       - SENTRY_DSN=${SENTRY_DSN:-}
       - DATABASE_URL=postgresql+asyncpg://${APP_DB_USER:-maancamera_app}:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       - SYNC_DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      - DB_POOL_SIZE=${DB_POOL_SIZE:-10}
+      - DB_MAX_OVERFLOW=${DB_MAX_OVERFLOW:-10}
+      - DB_STATEMENT_TIMEOUT_MS=${DB_STATEMENT_TIMEOUT_MS:-10000}
+      - DB_IDLE_IN_TRANSACTION_TIMEOUT_MS=${DB_IDLE_IN_TRANSACTION_TIMEOUT_MS:-15000}
+      - DB_LOCK_TIMEOUT_MS=${DB_LOCK_TIMEOUT_MS:-5000}
       - REDIS_URL=redis://valkey:6379/0
       - RATE_LIMIT_STORAGE_URI=redis://valkey:6379/0
       - CELERY_BROKER_URL=redis://valkey:6379/1
@@ -247,6 +261,7 @@ services:
       - maancamera_edge
 
   celery_worker:
+    image: ${MAANCAMERA_IMAGE_REGISTRY:-ghcr.io/rehan0018}/maancamera-backend:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -278,6 +293,11 @@ services:
       - SENTRY_DSN=${SENTRY_DSN:-}
       - DATABASE_URL=postgresql+asyncpg://${APP_DB_USER:-maancamera_app}:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       - SYNC_DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      - DB_POOL_SIZE=${DB_POOL_SIZE:-10}
+      - DB_MAX_OVERFLOW=${DB_MAX_OVERFLOW:-10}
+      - DB_STATEMENT_TIMEOUT_MS=${DB_STATEMENT_TIMEOUT_MS:-10000}
+      - DB_IDLE_IN_TRANSACTION_TIMEOUT_MS=${DB_IDLE_IN_TRANSACTION_TIMEOUT_MS:-15000}
+      - DB_LOCK_TIMEOUT_MS=${DB_LOCK_TIMEOUT_MS:-5000}
       - CELERY_BROKER_URL=redis://valkey:6379/1
       - CELERY_RESULT_BACKEND=redis://valkey:6379/2
       - S3_ENDPOINT_URL=http://seaweedfs:8333
@@ -301,6 +321,7 @@ services:
       - maancamera_internal
 
   celery_beat:
+    image: ${MAANCAMERA_IMAGE_REGISTRY:-ghcr.io/rehan0018}/maancamera-backend:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -330,6 +351,11 @@ services:
       - SENTRY_DSN=${SENTRY_DSN:-}
       - DATABASE_URL=postgresql+asyncpg://${APP_DB_USER:-maancamera_app}:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       - SYNC_DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      - DB_POOL_SIZE=${DB_POOL_SIZE:-10}
+      - DB_MAX_OVERFLOW=${DB_MAX_OVERFLOW:-10}
+      - DB_STATEMENT_TIMEOUT_MS=${DB_STATEMENT_TIMEOUT_MS:-10000}
+      - DB_IDLE_IN_TRANSACTION_TIMEOUT_MS=${DB_IDLE_IN_TRANSACTION_TIMEOUT_MS:-15000}
+      - DB_LOCK_TIMEOUT_MS=${DB_LOCK_TIMEOUT_MS:-5000}
       - CELERY_BROKER_URL=redis://valkey:6379/1
       - CELERY_RESULT_BACKEND=redis://valkey:6379/2
     deploy:
@@ -375,12 +401,14 @@ services:
       - maancamera_internal
 
   offsite_backup:
+    image: ${MAANCAMERA_IMAGE_REGISTRY:-ghcr.io/rehan0018}/maancamera-backend:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: Dockerfile
     user: "1000:1000"
     restart: always
     environment:
+      - ENVIRONMENT=${OFFSITE_BACKUP_ENVIRONMENT:-production}
       - BACKUP_DIR=/backups
       - WAL_ARCHIVE_DIR=/wal_archive
       - S3_BACKUP_BUCKET=${S3_BACKUP_BUCKET:-}
@@ -418,6 +446,7 @@ services:
       - maancamera_internal
 
   frontend:
+    image: ${MAANCAMERA_IMAGE_REGISTRY:-ghcr.io/rehan0018}/maancamera-frontend:${IMAGE_TAG:-local}
     build:
       context: ./frontend
       dockerfile: Dockerfile

@@ -317,13 +317,30 @@ jobs:
           PAYMENT_PROVIDER: bank_transfer
           ALERT_SLACK_WEBHOOK_URL: https://alerts.example.invalid/slack-ci-dummy
           BACKUP_ENCRYPTION_KEY: "1111111111111111111111111111111111111111111111111111111111111111"
+          S3_BACKUP_BUCKET: ci-offsite-backups
+          S3_BACKUP_ENDPOINT_URL: http://seaweedfs:8333
         run: |
           docker compose -f docker-compose.prod.yml config -q
           docker compose -f docker-compose.prod.yml --profile monitoring config -q
           sh -n infra/scripts/alertmanager-start.sh
           bash -n infra/scripts/backup.sh
           bash -n infra/scripts/restore_verify.sh
+          bash -n infra/scripts/deploy_with_rollback.sh
           python3 -m py_compile infra/scripts/seaweedfs_init.py infra/scripts/offsite_backup.py
+          docker run --rm -e CADDY_SITE_ADDRESS=":80" \
+            -v "$PWD/infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2.8.4-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          tmp_rb_dir=$(mktemp -d)
+          echo "sha-good-prev" > "$tmp_rb_dir/state"
+          printf '#!/usr/bin/env bash\necho "${IMAGE_TAG:-}:$*" >> "%s/calls"\n' "$tmp_rb_dir" > "$tmp_rb_dir/compose.sh"
+          printf '#!/usr/bin/env bash\nif [ "${SIM_READY:-fail}" = "ok" ]; then echo "{\"status\":\"ready\"}"; exit 0; fi\nexit 1\n' > "$tmp_rb_dir/curl.sh"
+          chmod +x "$tmp_rb_dir/compose.sh" "$tmp_rb_dir/curl.sh"
+          if STATE_FILE="$tmp_rb_dir/state" DOCKER_COMPOSE_BIN="$tmp_rb_dir/compose.sh" CURL_BIN="$tmp_rb_dir/curl.sh" RUN_PRE_BACKUP=false HEALTH_RETRIES=1 HEALTH_INTERVAL_SEC=0 SIM_READY=fail bash infra/scripts/deploy_with_rollback.sh "sha-bad-next"; then
+            echo "::error::deploy_with_rollback.sh must fail and rollback when /ready fails"
+            exit 1
+          fi
+          test "$(cat "$tmp_rb_dir/state")" = "sha-good-prev"
+          grep -q "sha-good-prev:-f docker-compose.prod.yml up -d --no-deps backend" "$tmp_rb_dir/calls"
           if env -u ALERT_SLACK_WEBHOOK_URL -u ALERT_EMAIL_TO -u ALERT_WEBHOOK_URL ALERTMANAGER_RENDER_ONLY_PATH=/tmp/am-empty.yml sh infra/scripts/alertmanager-start.sh; then
             echo "::error::alertmanager-start.sh must fail closed when no alert receiver is configured"
             exit 1
@@ -410,6 +427,8 @@ jobs:
           PAYMENT_PROVIDER: bank_transfer
           ALERT_SLACK_WEBHOOK_URL: https://alerts.example.invalid/slack-ci-dummy
           BACKUP_ENCRYPTION_KEY: "1111111111111111111111111111111111111111111111111111111111111111"
+          S3_BACKUP_BUCKET: ci-offsite-backups
+          S3_BACKUP_ENDPOINT_URL: http://seaweedfs:8333
         run: |
           set -euo pipefail
           last_cmd="init"
@@ -456,6 +475,7 @@ jobs:
           test "$metrics_code" = "403"
           test "$priv_code" = "403"
           docker compose -f docker-compose.prod.yml exec -T backend curl -fsS http://127.0.0.1:8000/metrics | grep -q "maancamera_up 1"
+          docker compose -f docker-compose.prod.yml run --rm --no-deps -T -e ENVIRONMENT=production -e S3_BACKUP_BUCKET="" --entrypoint python offsite_backup -c "import sys; sys.path.insert(0, '/scripts'); from offsite_backup import run_offsite_sync; run_offsite_sync()" >/dev/null 2>&1 && { echo "::error::offsite_backup must fail closed without S3_BACKUP_BUCKET in production"; exit 1; } || true
           docker compose -f docker-compose.prod.yml run --rm --no-deps -T -e S3_BACKUP_BUCKET=ci-offsite-backups -e S3_BACKUP_ENDPOINT_URL=http://seaweedfs:8333 -e BACKUP_ENCRYPTION_KEY="" --entrypoint python offsite_backup -c "import sys; sys.path.insert(0, '/scripts'); from offsite_backup import run_offsite_sync; run_offsite_sync()" >/dev/null 2>&1 && { echo "::error::offsite_backup must fail closed without BACKUP_ENCRYPTION_KEY"; exit 1; } || true
           docker compose -f docker-compose.prod.yml run --rm --no-deps -T -e S3_BACKUP_BUCKET=ci-offsite-backups -e S3_BACKUP_ENDPOINT_URL=http://seaweedfs:8333 --entrypoint python offsite_backup - <<'PYEOF'
           import hashlib, os, subprocess, sys, tempfile
@@ -591,8 +611,5 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new "${DEPLOY_USER}@${DEPLOY_HOST}" "
             cd '${DEPLOY_PATH}' &&
-            docker compose -f docker-compose.prod.yml pull &&
-            docker compose -f docker-compose.prod.yml run --rm migrate &&
-            docker compose -f docker-compose.prod.yml up -d &&
-            curl -fsS http://127.0.0.1/ready
+            IMAGE_TAG='${{ github.sha }}' MAANCAMERA_IMAGE_REGISTRY='ghcr.io/${{ github.repository_owner }}' bash ./infra/scripts/deploy_with_rollback.sh '${{ github.sha }}'
           "
