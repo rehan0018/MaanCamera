@@ -54,3 +54,36 @@ async def test_radius_bounding_box_keeps_nearby_and_drops_far_profiles(
         params={"latitude": 18.6298, "longitude": 73.7997, "radius_km": 200},
     )
     assert wide.json()["data"]["total_results"] == 1
+
+
+def test_split_page_trims_lookahead_row_and_reports_has_more():
+    from app.core.pagination import PageParams, split_page
+
+    params = PageParams(page=2, limit=3)
+    assert params.offset == 3 and params.fetch_limit == 4
+    rows, meta = split_page([1, 2, 3, 4], params)
+    assert rows == [1, 2, 3] and meta == {"page": 2, "limit": 3, "has_more": True}
+    rows, meta = split_page([1, 2], params)
+    assert rows == [1, 2] and meta["has_more"] is False
+
+
+@pytest.mark.asyncio
+async def test_my_lists_accept_paging_params_and_report_meta(client: AsyncClient, seed_users):
+    client.cookies.clear()
+    login = await client.post(
+        "/auth/login", json={"email": "customer@example.com", "password": "CustomerPass@2026!"}
+    )
+    assert login.status_code == 200, login.text
+
+    for path in ("/bookings/me", "/enquiries/me", "/quotations/me"):
+        ok = await client.get(path, params={"page": 1, "limit": 5})
+        assert ok.status_code == 200, (path, ok.text)
+        body = ok.json()
+        assert isinstance(body["data"], list)
+        assert body["meta"]["page"] == 1 and body["meta"]["limit"] == 5
+        assert body["meta"]["has_more"] is False
+
+        too_big = await client.get(path, params={"limit": 101})
+        assert too_big.status_code == 422, path
+        bad_page = await client.get(path, params={"page": 0})
+        assert bad_page.status_code == 422, path

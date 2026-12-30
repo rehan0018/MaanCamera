@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.pagination import PageParams, page_params, split_page
 from app.core.responses import success_response
 from app.modules.bookings.schemas import (
     BookingCancelRequest,
@@ -22,10 +23,14 @@ router = APIRouter(prefix="", tags=["Bookings"])
 async def get_my_bookings(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    page: PageParams = Depends(page_params),
 ):
-    bookings = await BookingService.list_user_bookings(db, current_user)
+    rows = await BookingService.list_user_bookings(
+        db, current_user, offset=page.offset, limit=page.fetch_limit
+    )
+    bookings, meta = split_page(rows, page)
     serialized = await BookingService.serialize_bookings(db, bookings)
-    return success_response(data=[b.model_dump(mode="json") for b in serialized])
+    return success_response(data=[b.model_dump(mode="json") for b in serialized], meta=meta)
 
 
 @router.get("/bookings/{id}")

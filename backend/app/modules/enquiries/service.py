@@ -136,18 +136,24 @@ class EnquiryService:
         return enquiry
 
     @staticmethod
-    async def list_customer_enquiries(db: AsyncSession, customer_id: uuid.UUID) -> list[Enquiry]:
+    async def list_customer_enquiries(
+        db: AsyncSession, customer_id: uuid.UUID, *, offset: int = 0, limit: int | None = None
+    ) -> list[Enquiry]:
         stmt = (
             select(Enquiry)
             .options(selectinload(Enquiry.recipients))
             .where(Enquiry.customer_id == customer_id)
             .order_by(desc(Enquiry.created_at))
         )
+        if limit is not None:
+            stmt = stmt.offset(offset).limit(limit)
         res = await db.execute(stmt)
         return list(res.scalars().all())
 
     @staticmethod
-    async def list_professional_enquiries(db: AsyncSession, user_id: uuid.UUID) -> list[Enquiry]:
+    async def list_professional_enquiries(
+        db: AsyncSession, user_id: uuid.UUID, *, offset: int = 0, limit: int | None = None
+    ) -> list[Enquiry]:
         prof_stmt = select(ProfessionalProfile.id).where(ProfessionalProfile.owner_user_id == user_id)
         prof_res = await db.execute(prof_stmt)
         prof_ids = list(prof_res.scalars().all())
@@ -161,6 +167,8 @@ class EnquiryService:
             .where(EnquiryRecipient.professional_id.in_(prof_ids))
             .order_by(desc(Enquiry.created_at))
         )
+        if limit is not None:
+            stmt = stmt.offset(offset).limit(limit)
         res = await db.execute(stmt)
         return list(res.scalars().all())
 

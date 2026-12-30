@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.pagination import PageParams, page_params, split_page
 from app.core.rate_limit import get_user_or_ip_key, limiter
 from app.core.responses import success_response
 from app.modules.bookings.schemas import BookingResponse
@@ -25,10 +26,14 @@ router = APIRouter(prefix="", tags=["Quotations"])
 async def get_my_quotations(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    page: PageParams = Depends(page_params),
 ):
-    quotations = await QuotationService.list_user_quotations(db, current_user)
+    rows = await QuotationService.list_user_quotations(
+        db, current_user, offset=page.offset, limit=page.fetch_limit
+    )
+    quotations, meta = split_page(rows, page)
     serialized = await QuotationService.serialize_quotations(db, quotations)
-    return success_response(data=[q.model_dump(mode="json") for q in serialized])
+    return success_response(data=[q.model_dump(mode="json") for q in serialized], meta=meta)
 
 
 @router.get("/enquiries/{id}/quotations")
