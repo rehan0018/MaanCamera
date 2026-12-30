@@ -30,6 +30,19 @@ def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2.0 * r_km * math.asin(min(1.0, math.sqrt(a)))
 
 
+_LIKE_ESCAPE = "\\"
+
+
+def _like_pattern(term: str) -> str:
+    """Build a contains-pattern with LIKE wildcards in the user's text escaped, so '100%' matches literally."""
+    escaped = (
+        term.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2)
+        .replace("%", _LIKE_ESCAPE + "%")
+        .replace("_", _LIKE_ESCAPE + "_")
+    )
+    return f"%{escaped}%"
+
+
 class SearchService:
     @staticmethod
     async def search_professionals(db: AsyncSession, params: SearchFilterParams) -> SearchResponse:
@@ -73,24 +86,24 @@ class SearchService:
 
         # Keyword search across profile fields and published portfolios
         q_term = (params.q or "").strip().lower()
+        q_like = _like_pattern(q_term) if q_term else ""
         if q_term:
-            q_like = f"%{q_term}%"
             proj_match_subq = (
                 select(Portfolio.professional_id)
                 .join(Project, Project.portfolio_id == Portfolio.id)
                 .where(
                     Project.publication_status == "published",
                     or_(
-                        func.lower(Project.title).like(q_like),
-                        func.lower(Project.style).like(q_like),
+                        func.lower(Project.title).like(q_like, escape=_LIKE_ESCAPE),
+                        func.lower(Project.style).like(q_like, escape=_LIKE_ESCAPE),
                     ),
                 )
             )
             query = query.where(
                 or_(
-                    func.lower(ProfessionalProfile.display_name).like(q_like),
-                    func.lower(ProfessionalProfile.headline).like(q_like),
-                    func.lower(ProfessionalProfile.biography).like(q_like),
+                    func.lower(ProfessionalProfile.display_name).like(q_like, escape=_LIKE_ESCAPE),
+                    func.lower(ProfessionalProfile.headline).like(q_like, escape=_LIKE_ESCAPE),
+                    func.lower(ProfessionalProfile.biography).like(q_like, escape=_LIKE_ESCAPE),
                     ProfessionalProfile.id.in_(proj_match_subq),
                 )
             )
@@ -121,11 +134,11 @@ class SearchService:
 
         # Style keyword filter across headline and bio
         if params.style:
-            style_term = f"%{params.style.strip().lower()}%"
+            style_term = _like_pattern(params.style.strip().lower())
             query = query.where(
                 or_(
-                    func.lower(ProfessionalProfile.headline).like(style_term),
-                    func.lower(ProfessionalProfile.biography).like(style_term),
+                    func.lower(ProfessionalProfile.headline).like(style_term, escape=_LIKE_ESCAPE),
+                    func.lower(ProfessionalProfile.biography).like(style_term, escape=_LIKE_ESCAPE),
                 )
             )
 
@@ -137,9 +150,21 @@ class SearchService:
 
         use_radius = params.latitude is not None and params.longitude is not None
         if use_radius:
+            assert params.latitude is not None and params.longitude is not None
+            # Bounding box in SQL first, so only nearby rows are loaded for the exact distance check.
+            radius_expr = (
+                literal_column(str(float(params.radius_km)))
+                if params.radius_km is not None
+                else func.coalesce(ProfessionalProfile.service_radius_km, 50)
+            )
+            lat_delta = radius_expr / 111.0
+            lon_scale = 111.32 * max(math.cos(math.radians(params.latitude)), 0.01)
+            lon_delta = radius_expr / lon_scale
             query = query.where(
                 ProfessionalProfile.latitude.is_not(None),
                 ProfessionalProfile.longitude.is_not(None),
+                func.abs(ProfessionalProfile.latitude - params.latitude) <= lat_delta,
+                func.abs(ProfessionalProfile.longitude - params.longitude) <= lon_delta,
             )
 
         # Composite ranking: exact keyword match boost + verification + Bayesian review average
@@ -152,7 +177,10 @@ class SearchService:
         )
         name_boost = (
             case(
-                (func.lower(ProfessionalProfile.display_name).like(f"%{q_term}%"), literal_column("1.0")),
+                (
+                    func.lower(ProfessionalProfile.display_name).like(q_like, escape=_LIKE_ESCAPE),
+                    literal_column("1.0"),
+                ),
                 else_=literal_column("0.0"),
             )
             if q_term
