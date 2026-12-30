@@ -5,6 +5,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.search.service import _like_pattern
+from tests.conftest import csrf_headers
 
 
 def test_like_pattern_escapes_wildcards_and_backslash():
@@ -87,3 +88,31 @@ async def test_my_lists_accept_paging_params_and_report_meta(client: AsyncClient
         assert too_big.status_code == 422, path
         bad_page = await client.get(path, params={"page": 0})
         assert bad_page.status_code == 422, path
+
+
+@pytest.mark.asyncio
+async def test_identical_enquiry_within_window_is_not_duplicated(client: AsyncClient, seed_users):
+    client.cookies.clear()
+    login = await client.post(
+        "/auth/login", json={"email": "customer@example.com", "password": "CustomerPass@2026!"}
+    )
+    assert login.status_code == 200, login.text
+    headers = csrf_headers(client)
+    payload = {
+        "category_id": str(seed_users["category"].id),
+        "title": "Double click wedding",
+        "description": "Same enquiry submitted twice by an impatient click.",
+        "shoot_date": "2027-03-01",
+        "location": "Kothrud, Pune",
+        "city": "Pune",
+        "professional_ids": [str(seed_users["professional_profile"].id)],
+    }
+    first = await client.post("/enquiries", json=payload, headers=headers)
+    second = await client.post("/enquiries", json=payload, headers=headers)
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+    assert first.json()["data"]["id"] == second.json()["data"]["id"]
+
+    listing = await client.get("/enquiries/me")
+    titles = [e["title"] for e in listing.json()["data"]]
+    assert titles.count("Double click wedding") == 1
