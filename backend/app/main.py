@@ -19,6 +19,7 @@ from sqlalchemy import text
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.exceptions import AppException
+from app.core.logging_config import configure_logging, request_id_ctx
 from app.core.observability import init_sentry, observe_http_request, render_prometheus_metrics
 from app.core.rate_limit import limiter
 from app.core.responses import error_response
@@ -36,11 +37,11 @@ from app.modules.quotations.router import router as quotations_router
 from app.modules.reviews.router import router as reviews_router
 from app.modules.search.router import router as search_router
 
-logging.basicConfig(level=logging.INFO)
-for _handler in logging.getLogger().handlers:
-    _handler.addFilter(PiiScrubbingFilter())
+configure_logging()
 logger = logging.getLogger("maancamera")
 logger.addFilter(PiiScrubbingFilter())
+access_logger = logging.getLogger("maancamera.access")
+_QUIET_ROUTES = frozenset({"/health", "/ready", "/metrics"})
 
 
 @asynccontextmanager
@@ -80,6 +81,7 @@ def _normalize_origin(raw: str) -> str:
 async def security_and_request_context_middleware(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
     request.state.request_id = request_id
+    request_id_ctx.set(request_id)
     start_time = time.perf_counter()
 
     # Enforce Origin + Double-Submit CSRF checks on state-changing HTTP requests
@@ -130,6 +132,17 @@ async def security_and_request_context_middleware(request: Request, call_next):
     observe_http_request(request.method, route_path, response.status_code, elapsed_sec)
 
     process_time_ms = round(elapsed_sec * 1000, 2)
+    if route_path not in _QUIET_ROUTES:
+        access_logger.info(
+            "request completed",
+            extra={
+                "method": request.method,
+                "route": route_path,
+                "status": response.status_code,
+                "duration_ms": process_time_ms,
+                "user_id": getattr(request.state, "user_id", None),
+            },
+        )
     response.headers["X-Request-ID"] = request_id
     response.headers["X-Process-Time-Ms"] = str(process_time_ms)
     response.headers["X-Content-Type-Options"] = "nosniff"

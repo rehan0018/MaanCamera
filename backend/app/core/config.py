@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     APP_DB_PASSWORD: str = "maancamera_app_dev_password"
     DATABASE_URL: str = "postgresql+asyncpg://maancamera:maancamera_local_dev_password@localhost:5432/maancamera_db"
     SYNC_DATABASE_URL: str = "postgresql://maancamera:maancamera_local_dev_password@localhost:5432/maancamera_db"
+    # "json" or "text"; empty means JSON in staging/production and text elsewhere
+    LOG_FORMAT: str = ""
     DB_POOL_SIZE: int = 10
     DB_MAX_OVERFLOW: int = 10
     DB_STATEMENT_TIMEOUT_MS: int = 10000
