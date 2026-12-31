@@ -30,6 +30,7 @@ class SearchCandidateResult(BaseModel):
     headline: str | None = None
     profile_image: str | None = None
     cover_image: str | None = None
+    cover_thumb_image: str | None = None
     base_city: str
     state: str
     years_experience: int

@@ -128,3 +128,14 @@ async def test_public_search_and_categories_are_briefly_cacheable(client: AsyncC
     client.cookies.clear()
     private = await client.get("/bookings/me")
     assert "public" not in private.headers.get("cache-control", "")
+
+
+def test_thumb_variant_only_for_processed_display_images():
+    from app.modules.search.service import thumb_variant
+
+    assert (
+        thumb_variant("http://s3/public/processed/abc/display.webp")
+        == "http://s3/public/processed/abc/thumb_300.webp"
+    )
+    assert thumb_variant("https://images.unsplash.com/photo.jpg") is None
+    assert thumb_variant(None) is None

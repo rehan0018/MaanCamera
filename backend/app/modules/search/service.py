@@ -30,6 +30,13 @@ def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2.0 * r_km * math.asin(min(1.0, math.sqrt(a)))
 
 
+def thumb_variant(url: str | None) -> str | None:
+    """Smaller WebP written by the media worker next to each processed image, when the URL is one of those."""
+    if url and "/processed/" in url and url.endswith("/display.webp"):
+        return url[: -len("display.webp")] + "thumb_300.webp"
+    return None
+
+
 _LIKE_ESCAPE = "\\"
 
 
@@ -218,6 +225,7 @@ class SearchService:
                     headline=p.headline,
                     profile_image=p.profile_image,
                     cover_image=p.cover_image,
+                    cover_thumb_image=thumb_variant(p.cover_image),
                     base_city=p.base_city,
                     state=p.state,
                     years_experience=p.years_experience,
@@ -258,6 +266,7 @@ class SearchService:
                     headline=p.headline,
                     profile_image=p.profile_image,
                     cover_image=p.cover_image,
+                    cover_thumb_image=thumb_variant(p.cover_image),
                     base_city=p.base_city,
                     state=p.state,
                     years_experience=p.years_experience,

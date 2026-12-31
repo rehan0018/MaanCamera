@@ -199,7 +199,7 @@ function SearchContent() {
           verified: p.verification_status === "verified",
           experience: Number(p.years_experience || 0),
           styles: [],
-          image: p.cover_image || p.profile_image || null,
+          image: p.cover_thumb_image || p.cover_image || p.profile_image || null,
           match_score: p.match_score ?? undefined,
           match_explanation: p.match_explanation ?? undefined,
         }));
@@ -543,7 +543,7 @@ function SearchContent() {
             </div>
           ) : (
             <div className="space-y-4">
-              {professionals.map((pro) => {
+              {professionals.map((pro, index) => {
                 const isShortlisted = shortlist.includes(pro.id);
                 return (
                   <div
@@ -557,6 +557,7 @@ function SearchContent() {
                           alt={pro.name}
                           fill
                           sizes="(max-width: 768px) 100vw, 224px"
+                          priority={index === 0}
                           unoptimized
                           className="object-cover"
                         />
