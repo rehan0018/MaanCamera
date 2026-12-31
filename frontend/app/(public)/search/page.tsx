@@ -27,6 +27,7 @@ import {
   getErrorMessage,
 } from "@/lib/api";
 import { useToast } from "@/components/ToastProvider";
+import { SkeletonList } from "@/components/Skeleton";
 
 interface ProCard {
   id: string;
@@ -506,11 +507,7 @@ function SearchContent() {
           )}
 
           {loading ? (
-            <div className="space-y-4">
-              {[1, 2, 3].map((idx) => (
-                <div key={idx} className="h-44 rounded-2xl bg-[#14151b] border border-white/10 animate-pulse" />
-              ))}
-            </div>
+            <SkeletonList rows={3} rowClassName="h-44" />
           ) : professionals.length === 0 ? (
             <div className="p-10 rounded-2xl bg-[#14151b] border border-white/10 text-center space-y-3">
               <Camera className="w-8 h-8 text-gray-400 mx-auto" />

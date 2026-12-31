@@ -139,3 +139,26 @@ def test_thumb_variant_only_for_processed_display_images():
     )
     assert thumb_variant("https://images.unsplash.com/photo.jpg") is None
     assert thumb_variant(None) is None
+
+
+@pytest.mark.asyncio
+async def test_search_query_count_stays_constant(client: AsyncClient, db_session: AsyncSession, seed_users):
+    """Guards against N+1: a keyword search must stay within a fixed query budget."""
+    from sqlalchemy import event
+
+    statements: list[str] = []
+    sync_engine = db_session.bind.sync_engine  # type: ignore[union-attr]
+
+    def _count(conn, cursor, statement, params, context, executemany):  # noqa: ANN001
+        statements.append(statement)
+
+    event.listen(sync_engine, "before_cursor_execute", _count)
+    try:
+        res = await client.get("/search/professionals", params={"q": "wedding", "limit": 20})
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", _count)
+
+    assert res.status_code == 200
+    selects = [s for s in statements if s.lstrip().upper().startswith("SELECT")]
+    # count + page, plus rate-limit/session lookups; the budget is generous but fixed per request
+    assert len(selects) <= 6, selects
