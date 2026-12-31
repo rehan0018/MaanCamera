@@ -116,3 +116,15 @@ async def test_identical_enquiry_within_window_is_not_duplicated(client: AsyncCl
     listing = await client.get("/enquiries/me")
     titles = [e["title"] for e in listing.json()["data"]]
     assert titles.count("Double click wedding") == 1
+
+
+@pytest.mark.asyncio
+async def test_public_search_and_categories_are_briefly_cacheable(client: AsyncClient, seed_users):
+    search = await client.get("/search/professionals")
+    assert "max-age=30" in search.headers["cache-control"]
+    cats = await client.get("/categories")
+    assert "max-age=300" in cats.headers["cache-control"]
+    # Private data must not pick up a public cache policy.
+    client.cookies.clear()
+    private = await client.get("/bookings/me")
+    assert "public" not in private.headers.get("cache-control", "")
