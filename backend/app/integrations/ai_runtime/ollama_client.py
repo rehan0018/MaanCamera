@@ -7,6 +7,10 @@ from typing import Any
 import httpx
 
 from app.core.config import settings
+from app.core.resilience import CircuitBreaker
+
+# Shared by all Ollama calls: when the model server is down, skip it instead of waiting out the timeout.
+ollama_breaker = CircuitBreaker("ollama", failure_threshold=5, reset_timeout_sec=30.0)
 
 
 class AIProvider(ABC):
@@ -57,21 +61,29 @@ class OllamaAIProvider(AIProvider):
             },
         }
 
+        if not ollama_breaker.allow():
+            return self._heuristic_fallback_extraction(prompt)
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 response = await client.post(f"{self.base_url}/api/chat", json=payload)
                 if response.status_code == 200:
                     data = response.json()
                     content = data.get("message", {}).get("content", "{}")
-                    return json.loads(content)
+                    parsed = json.loads(content)
+                    ollama_breaker.record_success()
+                    return parsed
+            ollama_breaker.record_failure()
         except Exception:
             # Safe deterministic fallback when Ollama is offline or model is warming up
+            ollama_breaker.record_failure()
             return self._heuristic_fallback_extraction(prompt)
 
         return self._heuristic_fallback_extraction(prompt)
 
     async def generate_embedding(self, text: str) -> list[float]:
         """Generate 384/512-dim embedding via Ollama /embeddings endpoint."""
+        if not ollama_breaker.allow():
+            return [0.0] * 512
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 res = await client.post(
@@ -79,9 +91,12 @@ class OllamaAIProvider(AIProvider):
                     json={"model": "all-minilm", "prompt": text},
                 )
                 if res.status_code == 200:
-                    return res.json().get("embedding", [0.0] * 512)
+                    embedding = res.json().get("embedding", [0.0] * 512)
+                    ollama_breaker.record_success()
+                    return embedding
+            ollama_breaker.record_failure()
         except Exception:
-            pass
+            ollama_breaker.record_failure()
         return [0.0] * 512
 
     async def summarize_reviews(self, review_texts: list[str]) -> dict[str, Any]:
@@ -95,21 +110,25 @@ class OllamaAIProvider(AIProvider):
             "Respond in JSON format with keys 'summary' (2 concise sentences) and 'highlights' (list of up to 4 bullet points)."
         )
 
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.post(
-                    f"{self.base_url}/api/chat",
-                    json={
-                        "model": self.model,
-                        "messages": [{"role": "user", "content": prompt}],
-                        "format": "json",
-                        "stream": False,
-                    },
-                )
-                if response.status_code == 200:
-                    return json.loads(response.json().get("message", {}).get("content", "{}"))
-        except Exception:
-            pass
+        if ollama_breaker.allow():
+            try:
+                async with httpx.AsyncClient(timeout=self.timeout) as client:
+                    response = await client.post(
+                        f"{self.base_url}/api/chat",
+                        json={
+                            "model": self.model,
+                            "messages": [{"role": "user", "content": prompt}],
+                            "format": "json",
+                            "stream": False,
+                        },
+                    )
+                    if response.status_code == 200:
+                        summary = json.loads(response.json().get("message", {}).get("content", "{}"))
+                        ollama_breaker.record_success()
+                        return summary
+                ollama_breaker.record_failure()
+            except Exception:
+                ollama_breaker.record_failure()
 
         return {
             "summary": "Automated AI review summary is unavailable; please read verified customer reviews directly.",

@@ -52,7 +52,10 @@ async def search_professionals(
         limit=limit,
     )
     result = await SearchService.search_professionals(db, params)
-    return success_response(data=result.model_dump(mode="json"))
+    response = success_response(data=result.model_dump(mode="json"))
+    # Public, identical for every visitor: let browsers reuse it briefly (repeat searches, back button).
+    response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
+    return response
 
 
 @router.post("/search/compare")

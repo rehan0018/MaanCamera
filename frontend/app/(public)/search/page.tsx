@@ -27,6 +27,7 @@ import {
   getErrorMessage,
 } from "@/lib/api";
 import { useToast } from "@/components/ToastProvider";
+import { SkeletonList } from "@/components/Skeleton";
 
 interface ProCard {
   id: string;
@@ -66,6 +67,18 @@ function SearchContent() {
   const [aiAuthRequired, setAiAuthRequired] = useState(false);
   const [professionals, setProfessionals] = useState<ProCard[]>([]);
   const [totalResults, setTotalResults] = useState(0);
+  const [page, setPage] = useState(1);
+  const [loadingMore, setLoadingMore] = useState(false);
+  // Keyword typed by the user vs. keyword used for the request (waits 300 ms after the last keystroke).
+  const [debouncedKeyword, setDebouncedKeyword] = useState(keyword);
+  const searchAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedKeyword(keyword), 300);
+    return () => window.clearTimeout(timer);
+  }, [keyword]);
+
+  useEffect(() => () => searchAbortRef.current?.abort(), []);
 
   const syncUrlParams = useCallback(
     (overrides: {
@@ -141,30 +154,40 @@ function SearchContent() {
       .catch(() => setCategories([]));
   }, []);
 
-  const fetchProfiles = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    setAiAuthRequired(false);
-    try {
-      const params: {
-        q?: string;
-        category_slug?: string;
-        city?: string;
-        shoot_date?: string;
-        verified_only?: boolean;
-        limit?: number;
-      } = { limit: 20 };
-      if (keyword.trim()) params.q = keyword.trim();
-      if (city !== "All") params.city = city;
-      if (category !== "all") params.category_slug = category;
-      if (shootDate) params.shoot_date = shootDate;
-      if (verifiedOnly) params.verified_only = true;
+  const fetchProfiles = useCallback(
+    async (pageNumber = 1) => {
+      const append = pageNumber > 1;
+      // Cancel the previous request so a slow, older response can never overwrite newer results.
+      searchAbortRef.current?.abort();
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
 
-      const res = await api.searchProfessionals(params);
-      const rows = Array.isArray(res.data?.results) ? res.data.results : [];
-      setTotalResults(Number(res.data?.total_results ?? rows.length));
-      setProfessionals(
-        rows.map((p: SearchCandidate) => ({
+      if (append) {
+        setLoadingMore(true);
+      } else {
+        setLoading(true);
+      }
+      setError(null);
+      setAiAuthRequired(false);
+      try {
+        const params: {
+          q?: string;
+          category_slug?: string;
+          city?: string;
+          shoot_date?: string;
+          verified_only?: boolean;
+          page?: number;
+          limit?: number;
+        } = { limit: 20, page: pageNumber };
+        if (debouncedKeyword.trim()) params.q = debouncedKeyword.trim();
+        if (city !== "All") params.city = city;
+        if (category !== "all") params.category_slug = category;
+        if (shootDate) params.shoot_date = shootDate;
+        if (verifiedOnly) params.verified_only = true;
+
+        const res = await api.searchProfessionals(params, { signal: controller.signal });
+        const rows = Array.isArray(res.data?.results) ? res.data.results : [];
+        const mapped: ProCard[] = rows.map((p: SearchCandidate) => ({
           id: p.id,
           name: p.display_name,
           slug: p.slug,
@@ -177,19 +200,33 @@ function SearchContent() {
           verified: p.verification_status === "verified",
           experience: Number(p.years_experience || 0),
           styles: [],
-          image: p.cover_image || p.profile_image || null,
+          image: p.cover_thumb_image || p.cover_image || p.profile_image || null,
           match_score: p.match_score ?? undefined,
           match_explanation: p.match_explanation ?? undefined,
-        }))
-      );
-    } catch (err: unknown) {
-      setProfessionals([]);
-      setTotalResults(0);
-      setError(getErrorMessage(err, "Failed to load professionals from API."));
-    } finally {
-      setLoading(false);
-    }
-  }, [keyword, city, category, shootDate, verifiedOnly]);
+        }));
+        setTotalResults(Number(res.data?.total_results ?? rows.length));
+        setPage(pageNumber);
+        setProfessionals((prev) => {
+          if (!append) return mapped;
+          const seen = new Set(prev.map((x) => x.id));
+          return [...prev, ...mapped.filter((x) => !seen.has(x.id))];
+        });
+      } catch (err: unknown) {
+        if (controller.signal.aborted) return;
+        if (!append) {
+          setProfessionals([]);
+          setTotalResults(0);
+        }
+        setError(getErrorMessage(err, "Failed to load professionals from API."));
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
+      }
+    },
+    [debouncedKeyword, city, category, shootDate, verifiedOnly]
+  );
 
   const runAiSearch = useCallback(async (queryText: string) => {
     if (!queryText.trim()) {
@@ -242,7 +279,7 @@ function SearchContent() {
 
   useEffect(() => {
     if (!aiMode) {
-      fetchProfiles();
+      fetchProfiles(1);
     } else if (latestAiQueryRef.current.trim()) {
       runAiSearch(latestAiQueryRef.current);
     } else {
@@ -461,7 +498,7 @@ function SearchContent() {
               </span>
               <button
                 type="button"
-                onClick={() => (aiMode ? runAiSearch(aiQuery) : fetchProfiles())}
+                onClick={() => (aiMode ? runAiSearch(aiQuery) : fetchProfiles(1))}
                 className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white font-semibold flex items-center gap-1"
               >
                 <RefreshCw className="w-3.5 h-3.5" /> Retry
@@ -470,11 +507,7 @@ function SearchContent() {
           )}
 
           {loading ? (
-            <div className="space-y-4">
-              {[1, 2, 3].map((idx) => (
-                <div key={idx} className="h-44 rounded-2xl bg-[#14151b] border border-white/10 animate-pulse" />
-              ))}
-            </div>
+            <SkeletonList rows={3} rowClassName="h-44" />
           ) : professionals.length === 0 ? (
             <div className="p-10 rounded-2xl bg-[#14151b] border border-white/10 text-center space-y-3">
               <Camera className="w-8 h-8 text-gray-400 mx-auto" />
@@ -507,7 +540,7 @@ function SearchContent() {
             </div>
           ) : (
             <div className="space-y-4">
-              {professionals.map((pro) => {
+              {professionals.map((pro, index) => {
                 const isShortlisted = shortlist.includes(pro.id);
                 return (
                   <div
@@ -521,6 +554,7 @@ function SearchContent() {
                           alt={pro.name}
                           fill
                           sizes="(max-width: 768px) 100vw, 224px"
+                          priority={index === 0}
                           unoptimized
                           className="object-cover"
                         />
@@ -609,6 +643,19 @@ function SearchContent() {
                   </div>
                 );
               })}
+              {!aiMode && professionals.length < totalResults && (
+                <div className="pt-2 text-center">
+                  <button
+                    type="button"
+                    onClick={() => fetchProfiles(page + 1)}
+                    disabled={loadingMore}
+                    className="px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-60 text-xs font-semibold text-white inline-flex items-center gap-2"
+                  >
+                    {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    {loadingMore ? "Loading..." : `Load more (${totalResults - professionals.length} remaining)`}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

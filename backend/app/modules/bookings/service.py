@@ -63,7 +63,9 @@ class BookingService:
         return booking
 
     @staticmethod
-    async def list_user_bookings(db: AsyncSession, user: User) -> list[Booking]:
+    async def list_user_bookings(
+        db: AsyncSession, user: User, *, offset: int = 0, limit: int | None = None
+    ) -> list[Booking]:
         if user.role == "admin":
             stmt = select(Booking).order_by(desc(Booking.created_at))
         elif user.role == "professional":
@@ -77,6 +79,8 @@ class BookingService:
         else:
             stmt = select(Booking).where(Booking.customer_id == user.id).order_by(desc(Booking.created_at))
 
+        if limit is not None:
+            stmt = stmt.offset(offset).limit(limit)
         return list((await db.execute(stmt)).scalars().all())
 
     @staticmethod

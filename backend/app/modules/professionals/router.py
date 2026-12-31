@@ -38,9 +38,11 @@ router = APIRouter(prefix="", tags=["Professionals & Marketplace"])
 @router.get("/categories")
 async def get_categories(db: AsyncSession = Depends(get_db)):
     cats = await ProfessionalService.get_categories(db)
-    return success_response(
+    response = success_response(
         data=[CategoryResponse.model_validate(c).model_dump(mode="json") for c in cats]
     )
+    response.headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=600"
+    return response
 
 
 @router.get("/professionals/me")

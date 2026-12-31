@@ -398,7 +398,9 @@ class QuotationService:
         return list((await db.execute(stmt)).scalars().all())
 
     @staticmethod
-    async def list_user_quotations(db: AsyncSession, current_user: User) -> list[Quotation]:
+    async def list_user_quotations(
+        db: AsyncSession, current_user: User, *, offset: int = 0, limit: int | None = None
+    ) -> list[Quotation]:
         if current_user.role == "admin":
             stmt = select(Quotation).order_by(desc(Quotation.created_at))
         elif current_user.role == "professional":
@@ -437,6 +439,8 @@ class QuotationService:
                 .where(Enquiry.customer_id == current_user.id)
                 .order_by(desc(Quotation.created_at))
             )
+        if limit is not None:
+            stmt = stmt.offset(offset).limit(limit)
         return list((await db.execute(stmt)).scalars().all())
 
     @staticmethod

@@ -2,6 +2,7 @@
 
 import contextlib
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +20,8 @@ from app.modules.enquiries.schemas import EnquiryCreateRequest, EnquiryResponse
 from app.modules.identity.models import User
 from app.modules.professionals.models import Category, ProfessionalProfile
 from app.modules.quotations.models import Quotation
+
+DUPLICATE_ENQUIRY_WINDOW_MINUTES = 2
 
 
 class EnquiryService:
@@ -48,6 +51,27 @@ class EnquiryService:
         for pid in unique_prof_ids:
             if pid not in found_profs:
                 raise NotFoundException("ProfessionalProfile", pid)
+
+        # Double-click / retry guard: an identical enquiry from the same customer in the last two
+        # minutes is the same submission, so return it instead of notifying studios a second time.
+        recent_cutoff = datetime.now(UTC) - timedelta(minutes=DUPLICATE_ENQUIRY_WINDOW_MINUTES)
+        duplicate_id = (
+            await db.execute(
+                select(Enquiry.id)
+                .where(
+                    Enquiry.customer_id == customer_id,
+                    Enquiry.category_id == req.category_id,
+                    Enquiry.title == req.title,
+                    Enquiry.description == req.description,
+                    Enquiry.shoot_date == req.shoot_date,
+                    Enquiry.created_at >= recent_cutoff,
+                )
+                .order_by(desc(Enquiry.created_at))
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if duplicate_id is not None:
+            return await EnquiryService.get_enquiry_by_id(db, duplicate_id)
 
         enquiry = Enquiry(
             customer_id=customer_id,
@@ -136,18 +160,24 @@ class EnquiryService:
         return enquiry
 
     @staticmethod
-    async def list_customer_enquiries(db: AsyncSession, customer_id: uuid.UUID) -> list[Enquiry]:
+    async def list_customer_enquiries(
+        db: AsyncSession, customer_id: uuid.UUID, *, offset: int = 0, limit: int | None = None
+    ) -> list[Enquiry]:
         stmt = (
             select(Enquiry)
             .options(selectinload(Enquiry.recipients))
             .where(Enquiry.customer_id == customer_id)
             .order_by(desc(Enquiry.created_at))
         )
+        if limit is not None:
+            stmt = stmt.offset(offset).limit(limit)
         res = await db.execute(stmt)
         return list(res.scalars().all())
 
     @staticmethod
-    async def list_professional_enquiries(db: AsyncSession, user_id: uuid.UUID) -> list[Enquiry]:
+    async def list_professional_enquiries(
+        db: AsyncSession, user_id: uuid.UUID, *, offset: int = 0, limit: int | None = None
+    ) -> list[Enquiry]:
         prof_stmt = select(ProfessionalProfile.id).where(ProfessionalProfile.owner_user_id == user_id)
         prof_res = await db.execute(prof_stmt)
         prof_ids = list(prof_res.scalars().all())
@@ -161,6 +191,8 @@ class EnquiryService:
             .where(EnquiryRecipient.professional_id.in_(prof_ids))
             .order_by(desc(Enquiry.created_at))
         )
+        if limit is not None:
+            stmt = stmt.offset(offset).limit(limit)
         res = await db.execute(stmt)
         return list(res.scalars().all())
 

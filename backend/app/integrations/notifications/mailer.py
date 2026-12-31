@@ -55,6 +55,21 @@ async def send_email_notification(recipient: str, subject: str, body: str, event
         return
 
     if settings.SMTP_HOST:
+        # Preferred path: hand the mail to the Celery worker, which retries with backoff, so a slow or
+        # briefly unavailable SMTP server neither delays the request nor silently loses the message.
+        try:
+            from app.workers.celery_app import send_email_task
+
+            send_email_task.delay(recipient, subject, body, event_type)
+            logger.info("Queued email event=%s recipient=%s", event_type, mask_pii_text(recipient))
+            return
+        except Exception:
+            logger.warning(
+                "Email queue unavailable; sending inline event=%s recipient=%s",
+                event_type,
+                mask_pii_text(recipient),
+                exc_info=True,
+            )
         await asyncio.to_thread(_send_smtp_sync, recipient, subject, body)
         logger.info("Sent email event=%s recipient=%s", event_type, mask_pii_text(recipient))
         return

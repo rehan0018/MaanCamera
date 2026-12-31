@@ -28,6 +28,8 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
+import { DashboardSkeleton } from "@/components/Skeleton";
+import { EmptyState } from "@/components/EmptyState";
 
 declare global {
   interface Window {
@@ -326,9 +328,7 @@ export default function CustomerDashboard() {
 
   if (authLoading || loading) {
     return (
-      <div className="max-w-7xl mx-auto px-4 py-16 text-xs text-gray-400 flex items-center gap-2">
-        <Loader2 className="w-4 h-4 animate-spin text-[#FF5E1E]" /> Loading customer dashboard...
-      </div>
+      <DashboardSkeleton label="Loading customer dashboard" />
     );
   }
 
@@ -404,18 +404,11 @@ export default function CustomerDashboard() {
       {activeTab === "bookings" && (
         <div className="space-y-4">
           {bookings.length === 0 ? (
-            <div className="p-10 rounded-2xl bg-[#14151b] border border-white/10 text-center space-y-3">
-              <p className="text-sm font-bold text-white">No bookings yet</p>
-              <p className="text-xs text-gray-400">
-                Browse verified photographers, send an enquiry, and accept a quotation to create a booking.
-              </p>
-              <Link
-                href="/search"
-                className="inline-block px-4 py-2 rounded-xl bg-[#C73D07] text-white text-xs font-semibold"
-              >
-                Explore Professionals
-              </Link>
-            </div>
+            <EmptyState
+              title="No bookings yet"
+              description="Browse verified photographers, send an enquiry, and accept a quotation to create a booking."
+              action={{ label: "Explore Professionals", href: "/search" }}
+            />
           ) : (
             bookings.map((b) => {
               const agreedInr = Math.round((b.agreed_amount_minor || 0) / 100);

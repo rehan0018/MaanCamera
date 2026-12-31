@@ -112,6 +112,7 @@ export interface SearchCandidate {
   headline?: string | null;
   profile_image?: string | null;
   cover_image?: string | null;
+  cover_thumb_image?: string | null;
   base_city: string;
   state: string;
   years_experience: number;
@@ -756,7 +757,7 @@ export const api = {
     verified_only?: boolean;
     page?: number;
     limit?: number;
-  }) => {
+  }, options: { signal?: AbortSignal } = {}) => {
     const query = new URLSearchParams();
     if (params.q) query.set("q", params.q);
     if (params.category_slug) query.set("category_slug", params.category_slug);
@@ -772,7 +773,10 @@ export const api = {
     if (params.page) query.set("page", params.page.toString());
     if (params.limit) query.set("limit", params.limit.toString());
     const qs = query.toString();
-    return apiFetch<SearchProfessionalsResult>(qs ? `/search/professionals?${qs}` : "/search/professionals");
+    return apiFetch<SearchProfessionalsResult>(
+      qs ? `/search/professionals?${qs}` : "/search/professionals",
+      options.signal ? { signal: options.signal } : {}
+    );
   },
   compareProfessionals: (professionalIds: string[]) =>
     apiFetch<CompareResult>("/search/compare", {

@@ -34,6 +34,8 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
+import { DashboardSkeleton } from "@/components/Skeleton";
+import { EmptyState } from "@/components/EmptyState";
 
 export default function ProfessionalDashboard() {
   const { user, loading: authLoading } = useAuth();
@@ -321,9 +323,7 @@ export default function ProfessionalDashboard() {
 
   if (authLoading || loading) {
     return (
-      <div className="max-w-7xl mx-auto px-4 py-16 text-xs text-gray-400 flex items-center gap-2">
-        <Loader2 className="w-4 h-4 animate-spin text-[#FF5E1E]" /> Loading studio workspace...
-      </div>
+      <DashboardSkeleton label="Loading studio workspace" />
     );
   }
 
@@ -526,9 +526,10 @@ export default function ProfessionalDashboard() {
           {activeTab === "leads" && (
             <div className="space-y-4">
               {enquiries.length === 0 ? (
-                <div className="p-8 rounded-2xl bg-[#14151b] border border-white/10 text-xs text-gray-400">
-                  No incoming client enquiries assigned yet.
-                </div>
+                <EmptyState
+                  title="No client enquiries yet"
+                  description="New enquiries from customers will appear here. A complete, verified profile gets more of them."
+                />
               ) : (
                 enquiries.map((enq) => (
                   <div

@@ -8,7 +8,7 @@ import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 
-from celery import Celery
+from celery import Celery, Task
 from PIL import Image, ImageOps
 from sqlalchemy import create_engine, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -18,6 +18,7 @@ from sqlalchemy.pool import NullPool
 from app.core.config import settings
 from app.core.database import apply_rls_context
 from app.core.observability import init_sentry
+from app.integrations.notifications.mailer import _send_smtp_sync
 from app.integrations.storage.s3 import storage_service
 from app.modules.portfolios.models import MediaAsset, Project
 
@@ -196,6 +197,24 @@ def process_media_asset_with_storage(
         "exif_stripped": True,
         "variants": [display_key, thumb_key],
     }
+
+
+@celery_app.task(
+    name="tasks.send_email",
+    bind=True,
+    max_retries=5,
+    acks_late=True,
+)
+def send_email_task(self: Task, recipient: str, subject: str, body: str, event_type: str) -> str:
+    """Send one email over SMTP, retrying with exponential backoff (30 s, 60 s, ... capped at 15 min)."""
+    try:
+        _send_smtp_sync(recipient, subject, body)
+    except Exception as exc:
+        countdown = min(30 * (2**self.request.retries), 900)
+        logger.warning("Email send failed event=%s retry_in=%ss", event_type, countdown)
+        raise self.retry(exc=exc, countdown=countdown) from exc
+    logger.info("Sent email event=%s", event_type)
+    return "sent"
 
 
 @celery_app.task(name="tasks.process_uploaded_media")
