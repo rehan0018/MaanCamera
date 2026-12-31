@@ -112,6 +112,7 @@ export interface SearchCandidate {
   headline?: string | null;
   profile_image?: string | null;
   cover_image?: string | null;
+  cover_thumb_image?: string | null;
   base_city: string;
   state: string;
   years_experience: number;
