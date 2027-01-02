@@ -229,6 +229,49 @@ class PaymentService:
         return refund_id
 
     @staticmethod
+    async def _create_razorpayx_payout(
+        *,
+        fund_account_id: str,
+        amount_minor: int,
+        currency_code: str,
+        reference_id: str,
+        mode: str,
+        booking_id: uuid.UUID,
+    ) -> str:
+        """Initiate an automated payout via RazorpayX Payouts API and return provider payout_id."""
+        if (
+            not settings.RAZORPAY_KEY_ID
+            or not settings.RAZORPAY_KEY_SECRET
+            or not settings.RAZORPAYX_ACCOUNT_NUMBER
+        ):
+            raise BusinessRuleViolationException("RazorpayX payout credentials are not configured.")
+
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                "https://api.razorpay.com/v1/payouts",
+                auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET),
+                headers={"X-Payout-Idempotency": reference_id},
+                json={
+                    "account_number": settings.RAZORPAYX_ACCOUNT_NUMBER,
+                    "fund_account_id": fund_account_id,
+                    "amount": amount_minor,
+                    "currency": currency_code,
+                    "mode": mode,
+                    "purpose": "payout",
+                    "queue_if_low_balance": True,
+                    "reference_id": reference_id[:40],
+                    "narration": f"MaanCamera booking {str(booking_id)[:8]}",
+                },
+            )
+        if resp.status_code not in (200, 201):
+            raise BusinessRuleViolationException("Failed to initiate payout with RazorpayX gateway.")
+        data = resp.json()
+        payout_id = data.get("id")
+        if not payout_id or not isinstance(payout_id, str):
+            raise BusinessRuleViolationException("RazorpayX gateway returned an invalid payout response.")
+        return payout_id
+
+    @staticmethod
     async def create_order(
         db: AsyncSession,
         current_user: User,
@@ -1058,8 +1101,26 @@ class PaymentService:
                 "No pending payout hold remains to release for this booking."
             )
 
-        ref_note = f"Payout released (ref={req.reference_id})" + (
-            f" — {req.notes}" if req.notes else ""
+        gateway_payout_id: str | None = None
+        if settings.PAYOUT_PROVIDER == "razorpayx":
+            if not req.fund_account_id:
+                raise BusinessRuleViolationException(
+                    "fund_account_id is required when PAYOUT_PROVIDER=razorpayx."
+                )
+            gateway_payout_id = await PaymentService._create_razorpayx_payout(
+                fund_account_id=req.fund_account_id,
+                amount_minor=hold_minor,
+                currency_code=booking.currency_code,
+                reference_id=req.reference_id,
+                mode=req.payout_mode or "IMPS",
+                booking_id=booking.id,
+            )
+
+        ref_note = (
+            f"Payout released (ref={req.reference_id}"
+            + (f", gateway={gateway_payout_id}" if gateway_payout_id else "")
+            + ")"
+            + (f" — {req.notes}" if req.notes else "")
         )
         db.add(
             PaymentLedgerEntry(
@@ -1091,6 +1152,8 @@ class PaymentService:
                     "booking_id": str(booking.id),
                     "amount_minor": hold_minor,
                     "reference_id": req.reference_id,
+                    "gateway_payout_id": gateway_payout_id,
+                    "payout_provider": settings.PAYOUT_PROVIDER,
                     "notes": req.notes,
                 },
             )
@@ -1126,6 +1189,7 @@ class PaymentService:
             "released_amount_minor": hold_minor,
             "currency_code": booking.currency_code,
             "reference_id": req.reference_id,
+            "gateway_payout_id": gateway_payout_id,
             "notes": req.notes,
             "ledger_summary": updated_summary,
         }

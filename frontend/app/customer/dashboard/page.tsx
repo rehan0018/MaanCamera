@@ -14,6 +14,9 @@ import {
   XCircle,
   FileText,
   RotateCcw,
+  MessageSquare,
+  Receipt,
+  AlertTriangle,
 } from "lucide-react";
 import {
   BookingItem,
@@ -28,6 +31,8 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
+import MessagesPanel from "@/components/MessagesPanel";
+import InvoiceModal from "@/components/InvoiceModal";
 
 declare global {
   interface Window {
@@ -57,7 +62,10 @@ export default function CustomerDashboard() {
   const { user, loading: authLoading } = useAuth();
   const { notify } = useToast();
 
-  const [activeTab, setActiveTab] = useState<"bookings" | "enquiries">("bookings");
+  const [activeTab, setActiveTab] = useState<"bookings" | "enquiries" | "messages">("bookings");
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [invoiceBookingId, setInvoiceBookingId] = useState<string | null>(null);
+  const [disputeBookingTarget, setDisputeBookingTarget] = useState<BookingItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [bookings, setBookings] = useState<BookingItem[]>([]);
@@ -83,7 +91,9 @@ export default function CustomerDashboard() {
   const [cancelReason, setCancelReason] = useState("");
 
   useEffect(() => {
-    const hasModal = Boolean(quoteEnquiry || paymentBooking || reviewBooking || cancelBookingTarget);
+    const hasModal = Boolean(
+      quoteEnquiry || paymentBooking || reviewBooking || cancelBookingTarget || disputeBookingTarget
+    );
     if (!hasModal) return;
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
@@ -91,11 +101,12 @@ export default function CustomerDashboard() {
         setPaymentBooking(null);
         setReviewBooking(null);
         setCancelBookingTarget(null);
+        setDisputeBookingTarget(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [quoteEnquiry, paymentBooking, reviewBooking, cancelBookingTarget]);
+  }, [quoteEnquiry, paymentBooking, reviewBooking, cancelBookingTarget, disputeBookingTarget]);
 
   const loadDashboard = useCallback(async () => {
     if (!user) return;
@@ -303,6 +314,33 @@ export default function CustomerDashboard() {
     }
   };
 
+  const handleConfirmDispute = async () => {
+    if (!disputeBookingTarget) return;
+    try {
+      await api.updateBookingStatus(disputeBookingTarget.id, { booking_status: "disputed" });
+      notify("Booking escalated to disputed for admin support review.", "info");
+      setDisputeBookingTarget(null);
+      await loadDashboard();
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Could not raise booking dispute."), "error");
+    }
+  };
+
+  const handleOpenConversation = async (payload: {
+    booking_id?: string;
+    enquiry_id?: string;
+    professional_id?: string;
+  }) => {
+    try {
+      const res = await api.createConversation(payload);
+      setQuoteEnquiry(null);
+      setActiveConversationId(res.data.id);
+      setActiveTab("messages");
+    } catch (err: unknown) {
+      notify(getErrorMessage(err, "Unable to open conversation."), "error");
+    }
+  };
+
   const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reviewBooking) return;
@@ -398,6 +436,17 @@ export default function CustomerDashboard() {
         >
           <Inbox className="w-4 h-4" /> My Enquiries ({enquiries.length})
         </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("messages")}
+          className={`pb-3 px-2 border-b-2 transition-colors flex items-center gap-1.5 ${
+            activeTab === "messages"
+              ? "border-[#FF5E1E] text-white"
+              : "border-transparent text-gray-400 hover:text-white"
+          }`}
+        >
+          <MessageSquare className="w-4 h-4" /> Messages
+        </button>
       </div>
 
       {/* Bookings View */}
@@ -437,6 +486,11 @@ export default function CustomerDashboard() {
                       <span className="px-2 py-0.5 rounded bg-white/10 text-gray-200 text-[11px] font-semibold capitalize">
                         {b.booking_status.replaceAll("_", " ")}
                       </span>
+                      {b.completion_status === "delivered" && b.booking_status !== "completed" && (
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[11px] font-semibold">
+                          Deliverables Uploaded
+                        </span>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-4 text-xs text-gray-400">
                       <span className="flex items-center gap-1">
@@ -467,6 +521,22 @@ export default function CustomerDashboard() {
                       {balanceMinor > 0 && b.booking_status !== "cancelled" ? "Pay / Ledger" : "Payment Ledger"}
                     </button>
 
+                    <button
+                      type="button"
+                      onClick={() => setInvoiceBookingId(b.id)}
+                      className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      <Receipt className="w-3.5 h-3.5 text-emerald-400" /> GST Invoice
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleOpenConversation({ booking_id: b.id })}
+                      className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5 text-[#FF5E1E]" /> Message
+                    </button>
+
                     {(b.booking_status === "confirmed" || b.booking_status === "in_progress") && (
                       <button
                         type="button"
@@ -484,6 +554,16 @@ export default function CustomerDashboard() {
                         className="px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 text-xs font-semibold flex items-center gap-1.5"
                       >
                         <Star className="w-3.5 h-3.5 fill-current" /> Submit Verified Review
+                      </button>
+                    )}
+
+                    {["confirmed", "in_progress", "completed"].includes(b.booking_status) && (
+                      <button
+                        type="button"
+                        onClick={() => setDisputeBookingTarget(b)}
+                        className="px-3.5 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/25 text-xs font-semibold flex items-center gap-1"
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5" /> Raise Dispute
                       </button>
                     )}
 
@@ -543,6 +623,14 @@ export default function CustomerDashboard() {
         </div>
       )}
 
+      {/* Messages View */}
+      {activeTab === "messages" && (
+        <MessagesPanel
+          currentUserId={user.id}
+          initialConversationId={activeConversationId}
+        />
+      )}
+
       {/* Quotations Modal */}
       {quoteEnquiry && (
         <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
@@ -576,24 +664,38 @@ export default function CustomerDashboard() {
                       <span>Total: <strong className="text-white">₹{Math.round(q.total_amount_minor / 100).toLocaleString("en-IN")}</strong></span>
                       <span>Advance: <strong className="text-[#FF5E1E]">₹{Math.round(q.advance_amount_minor / 100).toLocaleString("en-IN")}</strong></span>
                     </div>
-                    {q.status === "sent" && (
-                      <div className="flex flex-wrap gap-2 mt-2">
-                        <button
-                          type="button"
-                          onClick={() => handleAcceptQuotation(q.id)}
-                          className="px-4 py-2 rounded-lg bg-[#C73D07] hover:bg-[#B83606] text-white font-semibold"
-                        >
-                          Accept Quotation & Create Booking
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRejectQuotation(q.id)}
-                          className="px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-gray-200 font-semibold"
-                        >
-                          Decline Quotation
-                        </button>
-                      </div>
-                    )}
+                    <div className="flex flex-wrap gap-2 mt-2">
+                      {q.status === "sent" && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleAcceptQuotation(q.id)}
+                            className="px-4 py-2 rounded-lg bg-[#C73D07] hover:bg-[#B83606] text-white font-semibold"
+                          >
+                            Accept Quotation & Create Booking
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRejectQuotation(q.id)}
+                            className="px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-gray-200 font-semibold"
+                          >
+                            Decline Quotation
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleOpenConversation({
+                            enquiry_id: q.enquiry_id,
+                            professional_id: q.professional_id,
+                          })
+                        }
+                        className="px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-white font-semibold flex items-center gap-1"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5 text-[#FF5E1E]" /> Message Studio
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -825,6 +927,36 @@ export default function CustomerDashboard() {
           </form>
         </div>
       )}
+
+      {/* Dispute Escalation Modal */}
+      {disputeBookingTarget && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md p-6 rounded-2xl bg-[#14151b] border border-white/15 space-y-4 text-xs">
+            <h2 className="text-lg font-bold text-white flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-amber-400" /> Escalate Booking to Dispute
+            </h2>
+            <p className="text-gray-300 leading-relaxed">
+              Mark your booking with <strong className="text-white">{disputeBookingTarget.professional_name}</strong> ({disputeBookingTarget.shoot_date}) as{" "}
+              <code className="text-amber-300">disputed</code>? Escrow payouts will remain frozen until an administrator reviews and resolves the dispute.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setDisputeBookingTarget(null)} className="px-3 py-1.5 rounded-lg bg-white/10 text-white">
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDispute}
+                className="px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+              >
+                Confirm Dispute
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* GST Invoice & Settlement Modal */}
+      <InvoiceModal bookingId={invoiceBookingId} onClose={() => setInvoiceBookingId(null)} />
     </div>
   );
 }

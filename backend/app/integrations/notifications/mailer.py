@@ -1,10 +1,12 @@
-"""Pluggable notification dispatcher supporting SMTP email and dev/test outbox recording."""
+"""Pluggable notification dispatcher supporting SMTP email and SMS OTP transports."""
 
 import asyncio
 import logging
 import smtplib
 from email.message import EmailMessage
 from typing import Any
+
+import httpx
 
 from app.core.config import settings
 from app.core.security import mask_pii_text
@@ -55,11 +57,72 @@ async def send_email_notification(recipient: str, subject: str, body: str, event
         return
 
     if settings.SMTP_HOST:
-        await asyncio.to_thread(_send_smtp_sync, recipient, subject, body)
-        logger.info("Sent email event=%s recipient=%s", event_type, mask_pii_text(recipient))
+        try:
+            await asyncio.to_thread(_send_smtp_sync, recipient, subject, body)
+            logger.info("Sent email event=%s recipient=%s", event_type, mask_pii_text(recipient))
+        except Exception:
+            logger.exception("SMTP email delivery failed: event=%s recipient=%s", event_type, mask_pii_text(recipient))
+            raise
         return
 
     logger.info("Email delivery skipped (SMTP_HOST unset): event=%s recipient=%s", event_type, mask_pii_text(recipient))
+
+
+async def dispatch_sms_via_provider(phone: str, code: str, purpose: str) -> bool:
+    """Deliver OTP using the configured HTTP SMS gateway (Twilio, MSG91, webhook, or log)."""
+    provider = settings.SMS_PROVIDER
+    if provider == "log":
+        logger.info("SMS OTP logged only (SMS_PROVIDER=log): purpose=%s recipient=%s", purpose, mask_pii_text(phone))
+        return False
+
+    body_text = f"Your MaanCamera verification code is {code}. Valid for 10 minutes."
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        if provider == "twilio":
+            if not settings.TWILIO_ACCOUNT_SID or not settings.TWILIO_AUTH_TOKEN or not settings.TWILIO_FROM_NUMBER:
+                raise RuntimeError("Twilio SMS configuration is incomplete.")
+            resp = await client.post(
+                f"https://api.twilio.com/2010-04-01/Accounts/{settings.TWILIO_ACCOUNT_SID}/Messages.json",
+                auth=(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN),
+                data={"To": phone, "From": settings.TWILIO_FROM_NUMBER, "Body": body_text},
+            )
+            if resp.status_code >= 400:
+                raise RuntimeError(f"Twilio SMS delivery failed with status {resp.status_code}.")
+            logger.info("Dispatched SMS via Twilio: purpose=%s recipient=%s", purpose, mask_pii_text(phone))
+            return True
+
+        if provider == "msg91":
+            if not settings.MSG91_AUTH_KEY or not settings.MSG91_TEMPLATE_ID:
+                raise RuntimeError("MSG91 SMS configuration is incomplete.")
+            resp = await client.post(
+                "https://control.msg91.com/api/v5/flow/",
+                headers={"authkey": settings.MSG91_AUTH_KEY, "Content-Type": "application/json"},
+                json={
+                    "template_id": settings.MSG91_TEMPLATE_ID,
+                    "recipients": [{"mobiles": phone.lstrip("+"), "var1": code, "purpose": purpose}],
+                },
+            )
+            if resp.status_code >= 400:
+                raise RuntimeError(f"MSG91 SMS delivery failed with status {resp.status_code}.")
+            logger.info("Dispatched SMS via MSG91: purpose=%s recipient=%s", purpose, mask_pii_text(phone))
+            return True
+
+        if provider == "webhook":
+            if not settings.SMS_WEBHOOK_URL:
+                raise RuntimeError("SMS_WEBHOOK_URL must be configured when SMS_PROVIDER=webhook.")
+            headers = {"Content-Type": "application/json"}
+            if settings.SMS_WEBHOOK_TOKEN:
+                headers["Authorization"] = f"Bearer {settings.SMS_WEBHOOK_TOKEN}"
+            resp = await client.post(
+                settings.SMS_WEBHOOK_URL,
+                headers=headers,
+                json={"phone": phone, "code": code, "purpose": purpose, "message": body_text},
+            )
+            if resp.status_code >= 400:
+                raise RuntimeError(f"SMS webhook failed with status {resp.status_code}.")
+            logger.info("Dispatched SMS via webhook: purpose=%s recipient=%s", purpose, mask_pii_text(phone))
+            return True
+
+    raise RuntimeError(f"Unsupported SMS_PROVIDER: {provider}")
 
 
 async def send_sms_otp(phone: str, code: str, purpose: str) -> None:
@@ -75,4 +138,8 @@ async def send_sms_otp(phone: str, code: str, purpose: str) -> None:
         )
         return
 
-    logger.info("SMS OTP queued: purpose=%s recipient=%s", purpose, mask_pii_text(phone))
+    try:
+        await dispatch_sms_via_provider(phone, code, purpose)
+    except Exception:
+        logger.exception("SMS OTP dispatch failed: purpose=%s recipient=%s", purpose, mask_pii_text(phone))
+        raise

@@ -5043,6 +5043,36 @@
               }
             ],
             "title": "Notes"
+          },
+          "fund_account_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 4
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Account Id"
+          },
+          "payout_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "NEFT",
+                  "IMPS",
+                  "RTGS",
+                  "UPI"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payout Mode"
           }
         },
         "type": "object",
@@ -6405,15 +6435,5 @@
         "title": "VerifyPaymentRequest"
       }
     }
-  },
-  "servers": [
-    {
-      "url": "http://localhost:8000",
-      "description": "Local Development Server"
-    },
-    {
-      "url": "https://api.maancamera.com",
-      "description": "Production Server"
-    }
-  ]
+  }
 }

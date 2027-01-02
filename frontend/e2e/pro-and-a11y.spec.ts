@@ -105,6 +105,40 @@ test.describe("Auth Middleware, Pro Portfolio/KYC, Mobile Nav & Accessibility", 
       buffer: pngHeader,
     });
     await expect(page.getByText("Verification document submitted securely to admin queue.")).toBeVisible();
+
+    // Availability calendar: block & unblock a date cleanly
+    await page.getByRole("button", { name: /^Availability \(/ }).click();
+    await page.getByLabel("Block Shoot Date").fill("2027-06-15");
+    await page.getByLabel("Reason (optional)").fill("E2E equipment maintenance");
+    await page.getByRole("button", { name: "Block Date" }).click();
+    await expect(page.getByText("2027-06-15")).toBeVisible();
+    await page.getByRole("button", { name: "Unblock" }).first().click();
+    await expect(page.getByText("Blocked date removed.")).toBeVisible();
+
+    // Studio Profile & Catalog + Messages tabs load cleanly
+    await page.getByRole("button", { name: "Profile & Catalog" }).click();
+    await expect(page.getByRole("heading", { name: /Edit Studio Profile/ })).toBeVisible();
+    await page.getByRole("button", { name: "Messages" }).click();
+  });
+
+  test("email verification route handles invalid token cleanly and admin operations/users tabs load", async ({
+    page,
+  }) => {
+    await page.goto("/verify-email?token=invalid-demo-token-123");
+    await expect(page.getByRole("heading", { name: "Verify Email Address" })).toBeVisible();
+    await expect(page.getByText(/invalid or has expired/i)).toBeVisible();
+
+    await page.goto("/login");
+    await page.getByPlaceholder("name@example.com").fill("admin@maancamera.com");
+    await page.getByPlaceholder("••••••••").fill("DevAdmin@2026!");
+    await page.getByRole("button", { name: "Sign In to Account" }).click();
+    await expect(page).toHaveURL(/\/admin\/dashboard/);
+
+    await page.getByRole("button", { name: /Bookings, Disputes/ }).click();
+    await expect(page.getByLabel("Filter platform bookings by status")).toBeVisible();
+
+    await page.getByRole("button", { name: /Users \(/ }).click();
+    await expect(page.getByLabel("Filter users by role")).toBeVisible();
   });
 
   test("mobile responsive menu toggle and zero critical/serious Axe accessibility violations", async ({

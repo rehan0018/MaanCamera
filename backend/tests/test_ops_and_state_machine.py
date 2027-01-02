@@ -666,3 +666,237 @@ async def test_messaging_isolation_and_admin_console_user_suspension(
         json={"email": "bystander@example.com", "password": "StrongPass@2026!"},
     )
     assert login_ok.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_sms_provider_transports_and_production_config_guards(monkeypatch):
+    from pydantic import ValidationError
+
+    from app.core.config import Settings, settings
+    from app.integrations.notifications import mailer
+
+    sent_calls: list[tuple[str, dict]] = []
+
+    class _MockResp:
+        status_code = 200
+
+    class _MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url: str, **kwargs):
+            sent_calls.append((url, kwargs))
+            return _MockResp()
+
+    monkeypatch.setattr(mailer.httpx, "AsyncClient", _MockAsyncClient)
+
+    # 1. Twilio adapter
+    monkeypatch.setattr(settings, "SMS_PROVIDER", "twilio")
+    monkeypatch.setattr(settings, "TWILIO_ACCOUNT_SID", "AC_TEST_123")
+    monkeypatch.setattr(settings, "TWILIO_AUTH_TOKEN", "tok_test_123")
+    monkeypatch.setattr(settings, "TWILIO_FROM_NUMBER", "+15005550006")
+    assert await mailer.dispatch_sms_via_provider("+919876543210", "123456", "phone_verification") is True
+    assert "Accounts/AC_TEST_123/Messages.json" in sent_calls[-1][0]
+
+    # 2. MSG91 adapter
+    monkeypatch.setattr(settings, "SMS_PROVIDER", "msg91")
+    monkeypatch.setattr(settings, "MSG91_AUTH_KEY", "msg91_key")
+    monkeypatch.setattr(settings, "MSG91_TEMPLATE_ID", "tmpl_123")
+    assert await mailer.dispatch_sms_via_provider("+919876543210", "654321", "phone_verification") is True
+    assert "control.msg91.com/api/v5/flow/" in sent_calls[-1][0]
+
+    # 3. Webhook adapter
+    monkeypatch.setattr(settings, "SMS_PROVIDER", "webhook")
+    monkeypatch.setattr(settings, "SMS_WEBHOOK_URL", "https://sms.example.invalid/send")
+    monkeypatch.setattr(settings, "SMS_WEBHOOK_TOKEN", "wh_bearer")
+    assert await mailer.dispatch_sms_via_provider("+919876543210", "112233", "phone_verification") is True
+    assert sent_calls[-1][0] == "https://sms.example.invalid/send"
+
+    # 4. Production fail-closed validation for SMS & RazorpayX
+    prod_base = {
+        "ENVIRONMENT": "production",
+        "DEBUG": False,
+        "SECRET_KEY": "a" * 36,
+        "CSRF_SECRET": "b" * 36,
+        "DATABASE_URL": "postgresql+asyncpg://prod:strong_pass@postgres:5432/mc",
+        "SYNC_DATABASE_URL": "postgresql://prod:strong_pass@postgres:5432/mc",
+        "S3_SECRET_ACCESS_KEY": "strong_prod_s3_secret",
+        "S3_PUBLIC_ENDPOINT_URL": "https://media.example.com",
+        "FRONTEND_URL": "https://example.com",
+        "CORS_ORIGINS": ["https://example.com"],
+        "PAYMENT_PROVIDER": "bank_transfer",
+    }
+    with pytest.raises(ValidationError, match="Twilio SMS credentials"):
+        Settings(**prod_base, SMS_PROVIDER="twilio")
+    with pytest.raises(ValidationError, match="SMS_WEBHOOK_URL must be an https://"):
+        Settings(**prod_base, SMS_PROVIDER="webhook", SMS_WEBHOOK_URL="http://insecure.local/sms")
+    with pytest.raises(ValidationError, match="RazorpayX credentials"):
+        Settings(**prod_base, PAYOUT_PROVIDER="razorpayx")
+
+
+@pytest.mark.asyncio
+async def test_smtp_email_delivery_transport(monkeypatch):
+    from app.core.config import settings
+    from app.integrations.notifications import mailer
+
+    sent_messages: list[object] = []
+
+    class _MockSMTP:
+        def __init__(self, host: str, port: int, timeout: int = 10):
+            self.host = host
+            self.port = port
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def starttls(self):
+            pass
+
+        def login(self, user: str, password: str):
+            pass
+
+        def send_message(self, msg):
+            sent_messages.append(msg)
+
+    monkeypatch.setattr(settings, "ENVIRONMENT", "staging")
+    monkeypatch.setattr(settings, "SMTP_HOST", "smtp.example.invalid")
+    monkeypatch.setattr(settings, "SMTP_PORT", 587)
+    monkeypatch.setattr(settings, "SMTP_USE_TLS", True)
+    monkeypatch.setattr(settings, "SMTP_USER", "mailer")
+    monkeypatch.setattr(settings, "SMTP_PASSWORD", "secret")
+    monkeypatch.setattr(mailer.smtplib, "SMTP", _MockSMTP)
+
+    await mailer.send_email_notification(
+        "customer@example.com",
+        "Verification Link",
+        "Open verify link",
+        "email_verification",
+    )
+    assert len(sent_messages) == 1
+    assert sent_messages[0]["To"] == "customer@example.com"
+    assert sent_messages[0]["Subject"] == "Verification Link"
+
+
+@pytest.mark.asyncio
+async def test_razorpayx_payout_release_integration(
+    client: AsyncClient, db_session: AsyncSession, seed_users, monkeypatch
+):
+    from app.core.config import settings
+    from app.modules.payments import service as payment_service_mod
+
+    prof = seed_users["professional_profile"]
+    cust_headers = await _login(client, "customer@example.com", "CustomerPass@2026!")
+    shoot_day = date.today() + timedelta(days=45)
+
+    enq = await client.post(
+        "/enquiries",
+        json={
+            "category_id": str(seed_users["category"].id),
+            "title": "RazorpayX Payout Integration Shoot",
+            "description": "Verify gateway payout API invocation on completion.",
+            "shoot_date": shoot_day.isoformat(),
+            "location": "Koregaon Park, Pune",
+            "city": "Pune",
+            "professional_ids": [str(prof.id)],
+        },
+        headers=cust_headers,
+    )
+    assert enq.status_code == 201
+    pro_headers = await _login(client, "pro@example.com", "ProPass@2026!")
+    q_res = await client.post(
+        "/quotations",
+        json={
+            "enquiry_id": enq.json()["data"]["id"],
+            "total_amount_minor": 50000,
+            "advance_amount_minor": 50000,
+            "scope_of_work": "Full shoot with instant RazorpayX settlement check.",
+        },
+        headers=pro_headers,
+    )
+    assert q_res.status_code == 201
+
+    cust_headers = await _login(client, "customer@example.com", "CustomerPass@2026!")
+    acc = await client.post(f"/quotations/{q_res.json()['data']['id']}/accept", headers=cust_headers)
+    assert acc.status_code == 200
+    booking_id = acc.json()["data"]["booking"]["id"]
+
+    ord_res = await client.post(
+        "/payments/create-order",
+        json={"booking_id": booking_id, "payment_type": "advance"},
+        headers=cust_headers,
+    )
+    assert ord_res.status_code == 201
+    ord_data = ord_res.json()["data"]
+    gw_pay_id = f"pay_rx_{uuid.uuid4().hex[:10]}"
+    ver_res = await client.post(
+        "/payments/verify",
+        json={
+            "payment_id": ord_data["payment_id"],
+            "provider_payment_id": gw_pay_id,
+            "provider_signature": compute_mock_signature(ord_data["provider_order_id"], gw_pay_id),
+            "amount_minor": 50000,
+        },
+        headers=cust_headers,
+    )
+    assert ver_res.status_code == 200
+    comp = await client.post(f"/bookings/{booking_id}/complete", headers=cust_headers)
+    assert comp.status_code == 200
+
+    class _MockRzpResponse:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"id": "pout_rx_test_001"}
+
+    class _MockRzpClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url: str, **kwargs):
+            assert url == "https://api.razorpay.com/v1/payouts"
+            assert kwargs["json"]["fund_account_id"] == "fa_test_pro_99"
+            assert kwargs["json"]["amount"] == 45000
+            return _MockRzpResponse()
+
+    monkeypatch.setattr(settings, "PAYOUT_PROVIDER", "razorpayx")
+    monkeypatch.setattr(settings, "RAZORPAY_KEY_ID", "rzp_test_key")
+    monkeypatch.setattr(settings, "RAZORPAY_KEY_SECRET", "rzp_test_sec")
+    monkeypatch.setattr(settings, "RAZORPAYX_ACCOUNT_NUMBER", "2323230001234567")
+    monkeypatch.setattr(payment_service_mod.httpx, "AsyncClient", _MockRzpClient)
+
+    admin_headers = await _login(client, "admin@example.com", "AdminPass@2026!")
+    missing_fa = await client.post(
+        f"/payments/bookings/{booking_id}/release-payout",
+        json={"reference_id": "UTR-RX-MISSING-FA"},
+        headers=admin_headers,
+    )
+    assert missing_fa.status_code == 400
+
+    rel = await client.post(
+        f"/payments/bookings/{booking_id}/release-payout",
+        json={
+            "reference_id": "UTR-RX-0001",
+            "fund_account_id": "fa_test_pro_99",
+            "payout_mode": "IMPS",
+        },
+        headers=admin_headers,
+    )
+    assert rel.status_code == 200, rel.text
+    assert rel.json()["data"]["gateway_payout_id"] == "pout_rx_test_001"
+    assert rel.json()["data"]["ledger_summary"]["payout_released_minor"] == 45000

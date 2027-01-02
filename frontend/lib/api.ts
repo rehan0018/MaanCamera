@@ -213,6 +213,7 @@ export interface EquipmentItem {
   equipment_type: string;
   brand: string;
   model: string;
+  description?: string | null;
   is_primary: boolean;
 }
 
@@ -623,9 +624,73 @@ async function ensureCsrfToken(): Promise<string | null> {
   return null;
 }
 
+const SKIP_REFRESH_PATHS = new Set([
+  "/auth/login",
+  "/auth/register",
+  "/auth/refresh",
+  "/auth/logout",
+  "/auth/csrf",
+]);
+const SESSION_HINT_KEY = "mc_has_session";
+
+function hasSessionHint(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(SESSION_HINT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function setSessionHint(active: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (active) {
+      window.localStorage.setItem(SESSION_HINT_KEY, "1");
+    } else {
+      window.localStorage.removeItem(SESSION_HINT_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted browsing contexts
+  }
+}
+
+let activeRefreshPromise: Promise<boolean> | null = null;
+
+async function tryRefreshSession(): Promise<boolean> {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  if (!activeRefreshPromise) {
+    activeRefreshPromise = (async () => {
+      try {
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        const csrfToken = await ensureCsrfToken();
+        if (csrfToken) {
+          headers["X-CSRF-Token"] = csrfToken;
+        }
+        const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
+          method: "POST",
+          headers,
+          credentials: "include",
+        });
+        setSessionHint(res.ok);
+        return res.ok;
+      } catch {
+        setSessionHint(false);
+        return false;
+      } finally {
+        activeRefreshPromise = null;
+      }
+    })();
+  }
+  return activeRefreshPromise;
+}
+
 export async function apiFetch<T>(
   endpoint: ApiEndpoint | `${ApiEndpoint}?${string}` | string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  isRetry = false
 ): Promise<ApiResponse<T>> {
   const url = `${API_BASE_URL}${endpoint}`;
   const method = (options.method || "GET").toUpperCase();
@@ -634,7 +699,7 @@ export async function apiFetch<T>(
     ...(options.headers as Record<string, string> | undefined),
   };
 
-  if (MUTATING_METHODS.has(method) && !headers["X-CSRF-Token"]) {
+  if (MUTATING_METHODS.has(method) && (!headers["X-CSRF-Token"] || isRetry)) {
     const csrfToken = await ensureCsrfToken();
     if (csrfToken) {
       headers["X-CSRF-Token"] = csrfToken;
@@ -648,6 +713,18 @@ export async function apiFetch<T>(
     credentials: "include",
   });
 
+  if (
+    response.status === 401 &&
+    !isRetry &&
+    !SKIP_REFRESH_PATHS.has(endpoint) &&
+    hasSessionHint()
+  ) {
+    const refreshed = await tryRefreshSession();
+    if (refreshed) {
+      return apiFetch<T>(endpoint, options, true);
+    }
+  }
+
   if (!response.ok) {
     const errorBody = (await response.json().catch(() => ({}))) as {
       error?: { message?: string; code?: string };
@@ -657,6 +734,12 @@ export async function apiFetch<T>(
       response.status,
       errorBody?.error?.code || "API_ERROR"
     );
+  }
+
+  if (endpoint === "/auth/login" || endpoint === "/auth/refresh" || endpoint === "/users/me") {
+    setSessionHint(true);
+  } else if (endpoint === "/auth/logout") {
+    setSessionHint(false);
   }
 
   return response.json() as Promise<ApiResponse<T>>;
@@ -836,6 +919,43 @@ export const api = {
         currency_code: data.currency_code ?? "INR",
       } satisfies ApiSchemas["ServiceCreateRequest"]),
     }),
+  updateMyService: (serviceId: string, data: ApiSchemas["ServiceUpdateRequest"]) =>
+    apiFetch<ServiceItem>(`/professionals/me/services/${serviceId}`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    }),
+  deleteMyService: (serviceId: string) =>
+    apiFetch<{ deleted: boolean; service_id: string }>(`/professionals/me/services/${serviceId}`, {
+      method: "DELETE",
+    }),
+  createServicePackage: (serviceId: string, data: ApiSchemas["ServicePackageCreateRequest"]) =>
+    apiFetch<ServicePackageItem>(`/professionals/me/services/${serviceId}/packages`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  deleteServicePackage: (serviceId: string, packageId: string) =>
+    apiFetch<{ deleted: boolean; package_id: string }>(
+      `/professionals/me/services/${serviceId}/packages/${packageId}`,
+      { method: "DELETE" }
+    ),
+  addMySkill: (data: ApiSchemas["SkillCreateRequest"]) =>
+    apiFetch<SkillItem>("/professionals/me/skills", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  deleteMySkill: (skillId: string) =>
+    apiFetch<{ deleted: boolean; skill_id: string }>(`/professionals/me/skills/${skillId}`, {
+      method: "DELETE",
+    }),
+  addMyEquipment: (data: ApiSchemas["EquipmentCreateRequest"]) =>
+    apiFetch<EquipmentItem>("/professionals/me/equipment", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  deleteMyEquipment: (equipmentId: string) =>
+    apiFetch<{ deleted: boolean; equipment_id: string }>(`/professionals/me/equipment/${equipmentId}`, {
+      method: "DELETE",
+    }),
   listMyVerifications: () => apiFetch<VerificationRequestItem[]>("/professionals/me/verifications"),
   submitVerification: (data: ApiSchemas["VerificationSubmitRequest"]) =>
     apiFetch<VerificationRequestItem>("/professionals/me/verifications", { method: "POST", body: JSON.stringify(data) }),
@@ -958,12 +1078,23 @@ export const api = {
     apiFetch<PaymentItem>("/payments/verify", { method: "POST", body: JSON.stringify(data) }),
   mockCapturePayment: (paymentId: string) =>
     apiFetch<PaymentItem>(`/payments/${paymentId}/mock-capture`, { method: "POST" }),
+  adminConfirmBankTransfer: (paymentId: string, data: ApiSchemas["BankTransferConfirmRequest"]) =>
+    apiFetch<PaymentItem>(`/payments/${paymentId}/admin-confirm`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
   getBookingPayments: (bookingId: string) =>
     apiFetch<BookingPaymentSummary>(`/payments/bookings/${bookingId}`),
   getBookingInvoice: (bookingId: string) =>
     apiFetch<BookingInvoice>(`/payments/bookings/${bookingId}/invoice`),
   releaseBookingPayout: (bookingId: string, data: ApiSchemas["PayoutReleaseRequest"]) =>
-    apiFetch<{ booking_id: string; released_amount_minor: number; reference_id: string; ledger_summary: LedgerSummary }>(
+    apiFetch<{
+      booking_id: string;
+      released_amount_minor: number;
+      reference_id: string;
+      gateway_payout_id?: string | null;
+      ledger_summary: LedgerSummary;
+    }>(
       `/payments/bookings/${bookingId}/release-payout`,
       { method: "POST", body: JSON.stringify(data) }
     ),

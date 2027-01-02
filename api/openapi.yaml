@@ -3199,6 +3199,23 @@ components:
             maxLength: 500
           - type: 'null'
           title: Notes
+        fund_account_id:
+          anyOf:
+          - type: string
+            maxLength: 100
+            minLength: 4
+          - type: 'null'
+          title: Fund Account Id
+        payout_mode:
+          anyOf:
+          - type: string
+            enum:
+            - NEFT
+            - IMPS
+            - RTGS
+            - UPI
+          - type: 'null'
+          title: Payout Mode
       type: object
       required:
       - reference_id
@@ -4055,8 +4072,3 @@ components:
       - provider_payment_id
       - provider_signature
       title: VerifyPaymentRequest
-servers:
-- url: http://localhost:8000
-  description: Local Development Server
-- url: https://api.maancamera.com
-  description: Production Server

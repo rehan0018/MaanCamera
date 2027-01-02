@@ -71,19 +71,29 @@ class Settings(BaseSettings):
     DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: int = 15000
     DB_LOCK_TIMEOUT_MS: int = 5000
 
-    # Notifications / Email & OTP (optional SMTP host; falls back to safe non-secret dev sink)
+    # Notifications / Email & OTP (optional SMTP host; SMS adapter supports log/twilio/msg91/webhook)
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
     SMTP_USER: str = ""
     SMTP_PASSWORD: str = ""
     SMTP_FROM_EMAIL: str = "noreply@maancamera.com"
     SMTP_USE_TLS: bool = True
+    SMS_PROVIDER: Literal["log", "twilio", "msg91", "webhook"] = "log"
+    TWILIO_ACCOUNT_SID: str = ""
+    TWILIO_AUTH_TOKEN: str = ""
+    TWILIO_FROM_NUMBER: str = ""
+    MSG91_AUTH_KEY: str = ""
+    MSG91_TEMPLATE_ID: str = ""
+    SMS_WEBHOOK_URL: str = ""
+    SMS_WEBHOOK_TOKEN: str = ""
 
     # Marketplace Money Defaults (configurable pending CA / accountant sign-off)
     PLATFORM_COMMISSION_BPS: int = 1000  # 10.00%
     DEFAULT_ADVANCE_PERCENT: int = 25
     MIN_ADVANCE_PERCENT: int = 10
     PAYOUT_HOLD_HOURS_AFTER_COMPLETION: int = 48
+    PAYOUT_PROVIDER: Literal["manual", "razorpayx"] = "manual"
+    RAZORPAYX_ACCOUNT_NUMBER: str = ""
 
     # Valkey / Cache
     REDIS_URL: str = "redis://localhost:6379/0"
@@ -142,6 +152,20 @@ class Settings(BaseSettings):
                 not self.RAZORPAY_KEY_ID or not self.RAZORPAY_KEY_SECRET or not self.RAZORPAY_WEBHOOK_SECRET
             ):
                 raise ValueError("Razorpay keys and webhook secret must be configured.")
+            if self.SMS_PROVIDER == "twilio" and (
+                not self.TWILIO_ACCOUNT_SID or not self.TWILIO_AUTH_TOKEN or not self.TWILIO_FROM_NUMBER
+            ):
+                raise ValueError("Twilio SMS credentials and sender number must be configured.")
+            if self.SMS_PROVIDER == "msg91" and (not self.MSG91_AUTH_KEY or not self.MSG91_TEMPLATE_ID):
+                raise ValueError("MSG91 auth key and template ID must be configured.")
+            if self.SMS_PROVIDER == "webhook":
+                webhook_lower = self.SMS_WEBHOOK_URL.strip().lower()
+                if not webhook_lower.startswith("https://"):
+                    raise ValueError("SMS_WEBHOOK_URL must be an https:// URL in staging/production.")
+            if self.PAYOUT_PROVIDER == "razorpayx" and (
+                not self.RAZORPAY_KEY_ID or not self.RAZORPAY_KEY_SECRET or not self.RAZORPAYX_ACCOUNT_NUMBER
+            ):
+                raise ValueError("RazorpayX credentials and account number must be configured.")
             if self.ENVIRONMENT == "production":
                 for label, url_val in (
                     ("FRONTEND_URL", self.FRONTEND_URL),

@@ -134,6 +134,16 @@ test.describe("MaanCamera Live Marketplace E2E", () => {
     await page.getByRole("button", { name: "Submit Review" }).click();
     await expect(page.getByText("Review submitted!")).toBeVisible();
 
+    // Inspect GST Invoice modal & initiate participant-scoped booking message
+    await completedBookingCard.getByRole("button", { name: "GST Invoice" }).click();
+    await expect(page.getByRole("heading", { name: /Tax Invoice & Settlement Summary/ })).toBeVisible();
+    await page.getByRole("button", { name: "Close invoice" }).click();
+
+    await completedBookingCard.getByRole("button", { name: "Message" }).click();
+    await page.getByPlaceholder("Write a message...").fill("Thank you for shooting our event!");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByText("Thank you for shooting our event!").last()).toBeVisible();
+
     await page.getByRole("button", { name: "Sign Out" }).click();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole("link", { name: "Sign In" })).toBeVisible();

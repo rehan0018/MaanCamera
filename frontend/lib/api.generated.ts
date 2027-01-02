@@ -1847,6 +1847,10 @@ export interface components {
             reference_id: string;
             /** Notes */
             notes?: string | null;
+            /** Fund Account Id */
+            fund_account_id?: string | null;
+            /** Payout Mode */
+            payout_mode?: ("NEFT" | "IMPS" | "RTGS" | "UPI") | null;
         };
         /** PhoneOtpConfirmRequest */
         PhoneOtpConfirmRequest: {

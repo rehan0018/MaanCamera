@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -59,6 +60,8 @@ class BankTransferConfirmRequest(BaseModel):
 class PayoutReleaseRequest(BaseModel):
     reference_id: str = Field(..., min_length=3, max_length=90)
     notes: str | None = Field(None, max_length=500)
+    fund_account_id: str | None = Field(None, min_length=4, max_length=100)
+    payout_mode: Literal["NEFT", "IMPS", "RTGS", "UPI"] | None = None
 
 
 class RefundResponse(BaseModel):

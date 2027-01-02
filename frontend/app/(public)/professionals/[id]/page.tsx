@@ -16,6 +16,9 @@ import {
   Flag,
   Sparkles,
   Wrench,
+  Calendar,
+  Award,
+  Check,
 } from "lucide-react";
 import {
   ApiClientError,
@@ -28,6 +31,8 @@ import {
   ReviewItem,
   ReviewSummaryResult,
   ServiceItem,
+  ServicePackageItem,
+  SkillItem,
   api,
   getErrorMessage,
 } from "@/lib/api";
@@ -45,6 +50,7 @@ function ProfileDetailContent() {
   const [profile, setProfile] = useState<ProfessionalDetail | null>(null);
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [reviews, setReviews] = useState<ReviewItem[]>([]);
+  const [unavailableDates, setUnavailableDates] = useState<string[]>([]);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [aiSummary, setAiSummary] = useState<ReviewSummaryResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -89,12 +95,18 @@ function ProfileDetailContent() {
         setEnqCategoryId(cats[0].id);
       }
 
-      const [portRes, revRes] = await Promise.all([
+      const [portRes, revRes, availRes] = await Promise.all([
         api.getProfessionalPortfolios(p.id),
         api.getProfessionalReviews(p.id),
+        api.getProfessionalAvailability(p.id).catch(() => ({
+          data: { professional_id: p.id, unavailable_dates: [] as string[] },
+        })),
       ]);
       const ports: PortfolioItem[] = Array.isArray(portRes.data) ? portRes.data : [];
       setReviews(Array.isArray(revRes.data) ? revRes.data : []);
+      setUnavailableDates(
+        Array.isArray(availRes.data?.unavailable_dates) ? availRes.data.unavailable_dates : []
+      );
 
       const projectBatches = await Promise.all(
         ports.map((pt) => api.getPortfolioProjects(pt.id).catch(() => ({ data: [] as ProjectItem[] })))
@@ -267,6 +279,40 @@ function ProfileDetailContent() {
                     </span>
                   </div>
                   {svc.description && <p className="text-xs text-gray-400">{svc.description}</p>}
+                  {Array.isArray(svc.packages) && svc.packages.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
+                      {svc.packages.map((pkg: ServicePackageItem) => (
+                        <div
+                          key={pkg.id}
+                          className="p-3 rounded-lg bg-[#14151b] border border-white/10 space-y-1.5 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-white">{pkg.package_name}</span>
+                            {pkg.is_popular && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#C73D07]/30 text-[#FF5E1E] text-[10px] font-bold">
+                                Popular
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-emerald-400 font-semibold">
+                            ₹{Math.round(pkg.price_minor / 100).toLocaleString("en-IN")}
+                            {pkg.estimated_duration ? ` • ${pkg.estimated_duration}` : ""}
+                          </div>
+                          {pkg.description && <p className="text-[11px] text-gray-400">{pkg.description}</p>}
+                          {Array.isArray(pkg.deliverables) && pkg.deliverables.length > 0 && (
+                            <ul className="space-y-0.5 text-[11px] text-gray-300">
+                              {pkg.deliverables.map((d) => (
+                                <li key={d} className="flex items-center gap-1">
+                                  <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                                  <span>{d}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -275,22 +321,67 @@ function ProfileDetailContent() {
           )}
         </div>
 
-        <div className="p-6 rounded-2xl bg-[#14151b] border border-white/10 space-y-4">
-          <h2 className="text-base font-bold text-white flex items-center gap-2">
-            <Wrench className="w-4 h-4 text-[#FF5E1E]" /> Gear & Capabilities
-          </h2>
-          {Array.isArray(profile.equipment_list) && profile.equipment_list.length > 0 ? (
-            <ul className="space-y-2 text-xs text-gray-300">
-              {profile.equipment_list.map((eq: EquipmentItem) => (
-                <li key={eq.id} className="flex items-center justify-between p-2.5 rounded-lg bg-[#1a1b24]">
-                  <span>{eq.brand} {eq.model}</span>
-                  <span className="text-[10px] uppercase text-gray-400">{eq.equipment_type}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-xs text-gray-400">Camera gear details pending verification.</p>
-          )}
+        <div className="space-y-6">
+          <div className="p-6 rounded-2xl bg-[#14151b] border border-white/10 space-y-4">
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <Wrench className="w-4 h-4 text-[#FF5E1E]" /> Gear & Capabilities
+            </h2>
+            {Array.isArray(profile.equipment_list) && profile.equipment_list.length > 0 ? (
+              <ul className="space-y-2 text-xs text-gray-300">
+                {profile.equipment_list.map((eq: EquipmentItem) => (
+                  <li key={eq.id} className="flex items-center justify-between p-2.5 rounded-lg bg-[#1a1b24]">
+                    <span>{eq.brand} {eq.model}</span>
+                    <span className="text-[10px] uppercase text-gray-400">{eq.equipment_type}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-gray-400">Camera gear details pending verification.</p>
+            )}
+          </div>
+
+          <div className="p-6 rounded-2xl bg-[#14151b] border border-white/10 space-y-3">
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <Award className="w-4 h-4 text-[#FF5E1E]" /> Verified Skills
+            </h2>
+            {Array.isArray(profile.skills) && profile.skills.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {profile.skills.map((sk: SkillItem) => (
+                  <span
+                    key={sk.id}
+                    className="px-2.5 py-1 rounded-lg bg-[#1a1b24] border border-white/10 text-[11px] text-gray-200"
+                  >
+                    {sk.skill_name} ({sk.proficiency_level}, {sk.years_experience}y)
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-gray-400">No specialized skills listed yet.</p>
+            )}
+          </div>
+
+          <div className="p-6 rounded-2xl bg-[#14151b] border border-white/10 space-y-3">
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-[#FF5E1E]" /> Calendar Availability
+            </h2>
+            {unavailableDates.length === 0 ? (
+              <p className="text-xs text-emerald-400">Open availability — no blocked or booked dates upcoming.</p>
+            ) : (
+              <div className="space-y-2 text-xs">
+                <p className="text-gray-400">Unavailable / booked dates:</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {unavailableDates.slice(0, 12).map((d) => (
+                    <span
+                      key={d}
+                      className="px-2 py-0.5 rounded bg-red-500/10 border border-red-500/20 text-red-200 text-[11px]"
+                    >
+                      {d}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -493,6 +584,11 @@ function ProfileDetailContent() {
                   onChange={(e) => setEnqDate(e.target.value)}
                   className="w-full bg-[#1b1c23] border border-white/10 rounded-lg px-3 py-2 text-xs text-white"
                 />
+                {enqDate && unavailableDates.includes(enqDate) && (
+                  <p className="text-[11px] text-amber-300">
+                    Warning: Studio is marked unavailable on {enqDate}.
+                  </p>
+                )}
               </div>
             </div>
 
